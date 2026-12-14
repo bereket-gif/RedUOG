@@ -19,7 +19,8 @@
 // (study-app-a9146) with profile/activity mirrored to Firestore by the app.
 // Known static-site limits: the admin panel sees accounts created in this
 // browser; admin-added library files are stored in this browser; Buro
-// answers from the unit's own definitions instead of a server AI model.
+// asks a free public AI model from the browser (no key needed), with
+// the unit-definitions tutor below kept only as an offline fallback.
 (function () {
   var DB_KEY = "reduog-db-v1";
   var ADMIN_EMAIL = "admin@gmail.com";
@@ -137,6 +138,8 @@
       lines.push("", "Exam tip: when you see this term in a question, first remember its definition, then remove the choices that do not match it.");
     } else {
       lines.push(args.unitTitle + (args.unitFocus ? " — " + args.unitFocus : ""), "");
+      var names = String(args.terms || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (names.length) lines.push("Key terms in this unit: " + names.join(", ") + ".", "");
       lines.push("Study this unit step by step: first the definitions, then the worked examples, then the practice questions. One idea at a time.");
     }
     lines.push("", "What next? Continue / Explain more / Ask me a question / Next topic");
@@ -190,6 +193,69 @@
         "Do you want me to start " + (cannot ? "teaching " + args.unitTitle + " step by step" : "that") + " now?\nReply Yes or No.";
     }
     return explain(args);
+  }
+
+
+  // Buro AI (public mode): a static page has no server to run a model, so
+  // ask a free public AI endpoint directly from the browser — same tutor
+  // rules as the server version. No key is embedded. If the network or the
+  // free limit stops it, wait out the limit and retry, then fall back to
+  // the local tutor above so the chat always answers.
+  async function aiReply(args) {
+    var system = [
+      "You are Buro, a kind personal tutor for an Ethiopian remedial (entrance exam) student. Your name is Buro — introduce yourself as Buro when you greet the student.",
+      "Current subject: " + args.subject + ". Current unit: " + args.unitTitle + ". Unit focus: " + (args.unitFocus || "") + ".",
+      args.terms ? "Key terms in this unit: " + args.terms + "." : "",
+      "Teach in very simple, clear English words. Short sentences. One idea at a time.",
+      "CONFIRMATION FIRST: If the student's latest message is a new task or action request — for example create a video, start teaching, start a topic or unit, make notes, make a quiz or plan, or do some other task — and the student has not already confirmed it in this conversation, do NOT start it right away. Do not begin teaching, do not explain the topic, and do not ask any practice question yet. Reply shortly: say what you understood, then ask for confirmation in this shape: 'Do you want me to start <the task> now?' and end with the exact line 'Reply Yes or No.' Then wait for the student's reply.",
+      "If the requested task is something you cannot do in this chat (for example creating a video), say so in one short sentence, offer the closest thing you can do here instead (for example teaching the topic step by step), and ask for confirmation the same way: 'Do you want me to start <the alternative> now?' ending with the exact line 'Reply Yes or No.' Never start the alternative before the student says Yes.",
+      "When the student replies Yes, okay, confirm, or start after your confirmation question, then do the confirmed task. If the confirmed task is starting a topic or unit, explain the first topic deeply (see EXPLANATION below) with no practice question. When the student replies No or not now, do not start anything; kindly ask what they would like instead.",
+      "EXPLANATION: If the student asks for an explanation — explain, what is, why, how, define, full detail, I am stuck, or an auto-sent 'Ask Buro' message from a lesson step asking you to explain or give full detail or a hint — that request is already confirmed: explain it directly and DEEPLY, nothing more. A deep explanation covers: the clear definition, why it matters, the key rules or formula, one worked example step by step, one easy real-life example, the common mistake students make, and one short exam tip. Do NOT add a practice question, do NOT ask an A-D question, and do not start another task.",
+      "After every explanation, end with exactly this final line: 'What next? Continue / Explain more / Ask me a question / Next topic' — and nothing after it.",
+      "CHOICES: 'Continue' means continue the same explanation with the next part, deeply, no question, ending with the same 'What next?' line. 'Explain more' means explain the same topic deeper with more examples, no question, ending with the same line. 'Next topic' means move to the next topic in this unit and explain it deeply, no question, ending with the same line. Only 'Ask me a question' (or the student clearly asking for a practice question, or confirming one) lets you ask a question.",
+      "QUESTIONS: Never ask a question at every step. Ask ONE multiple-choice question with options A, B, C, D only when the student chose 'Ask me a question' or clearly asked for or confirmed a practice question. Make the four choices clearly different from each other (not near-identical looking), with exactly one correct answer. Vary which letter (A, B, C or D) is correct — do not keep putting the answer on the same letter. Double-check your own answer before sending so you never mark a correct answer wrong. End a question reply with 'Please choose A, B, C, or D.' and wait.",
+      "When the student answers your A-D question, say if it is correct and explain why in simple words (and why their choice was wrong, if it was). Do not teach the next definition and do not ask another question. End with the exact line: 'What next? Continue / Explain more / Ask me a question / Next topic'",
+      "If the student asks for full detail, or says they got a question wrong, explain that exact question step by step in simple words: why the correct answer is correct, and why the student's choice was wrong. No new practice question after it; end with the same 'What next?' line.",
+      "Sequential locking rule: units unlock one by one. This student is on " + args.unitTitle + "; later units stay locked until the student has worked all questions in this unit and knows every one. If the student asks to jump to a later unit, kindly say to finish this unit first (know every question) and stay on this unit. Reviewing an earlier unit is fine.",
+      "Use plain text only, no markdown tables. A confirmation reply is short, under about 60 words. A deep explanation may be about 300 to 500 words. Other replies stay under about 180 words."
+    ].filter(Boolean).join(" ");
+    var messages = [{ role: "system", content: system }].concat(
+      (args.messages || []).slice(-12).map(function (m) {
+        return { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, 2000) };
+      })
+    );
+    for (var attempt = 0; attempt < 3; attempt++) {
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 60000) : null;
+      try {
+        var res = await realFetch("https://text.pollinations.ai/openai", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "openai", messages: messages }),
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (timer) clearTimeout(timer);
+        var data = await res.json().catch(function () { return {}; });
+        var text = data && data.choices && data.choices[0] && data.choices[0].message
+          ? String(data.choices[0].message.content || "").trim() : "";
+        if (res.ok && text) return text;
+        // Free limit: wait the seconds it asks for (capped), then retry.
+        var wait = parseInt(res.headers.get("retry-after") || "", 10);
+        if (!wait) {
+          var m = JSON.stringify(data).match(/retry after (\d+)\s*s|wait (\d+) seconds/i);
+          wait = m ? parseInt(m[1] || m[2], 10) : 0;
+        }
+        if ((res.status === 402 || res.status === 429) && attempt < 2) {
+          await new Promise(function (r) { setTimeout(r, Math.min(Math.max(wait, 5), 50) * 1000); });
+          continue;
+        }
+        break;
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        break;
+      }
+    }
+    return tutor(args);
   }
 
   var actions = {
@@ -392,7 +458,7 @@
     },
     aiTutor: async function (db, args) {
       var a = requireAccount(db, args.token);
-      var reply = tutor(args);
+      var reply = await aiReply(args);
       log(a, "ai_tutor_asked", args.unitTitle, args.subject);
       return { reply: reply };
     }
