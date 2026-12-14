@@ -838,7 +838,7 @@ function startExam(subjectId,yr){
   if(!qs.length)return;
   finishedRef.current=false;
   var startedAt=Date.now();
-  var ex={subjectId:subjectId,year:yr,idx:0,selected:null,answers:{},recorded:{},
+  var ex={subjectId:subjectId,year:yr,idx:0,selected:null,checked:false,answers:{},recorded:{},
     startedAt:startedAt,deadline:startedAt+2*60*60*1000};
   setExam(ex);examRef.current=ex;setResult(null);setConfirmExit(false);setNowTick(startedAt);setStep("exam");
   persistProgress(ex);setSaved(ex);
@@ -897,19 +897,57 @@ if(step==="exam"&&exam&&!result){
   var remaining=exam.deadline-nowTick;
   var answeredCount=Object.keys(exam.answers||{}).length;
   if(!q){return C("div",{className:"pt-10 text-center",children:[y("p",{className:"text-lg font-bold",children:"No questions in this paper yet."}),y("button",{type:"button",className:fi+" mt-4",onClick:leaveExam,children:"Back to Exams"})]})}
-  var nextQuestion=function(){
-    if(exam.selected==null)return;
+  var checked=!!exam.checked;
+  var isRight=checked&&exam.selected===q.answer;
+  var checkAnswer=function(){
+    if(exam.selected==null||exam.checked)return;
     var answers=Object.assign({},exam.answers);answers[exam.idx]=exam.selected;
     var recorded=Object.assign({},exam.recorded);
     if(rec&&!recorded[exam.idx]){recorded[exam.idx]=true;rec(q,exam.selected===q.answer,exam.selected)}
-    if(exam.idx+1>=qs2.length){
-      var ex2=Object.assign({},exam,{answers:answers,recorded:recorded});
-      setExam(ex2);examRef.current=ex2;finishExam(answers,false);return;
-    }
-    var ex3=Object.assign({},exam,{answers:answers,recorded:recorded,idx:exam.idx+1,selected:null});
+    var ex2=Object.assign({},exam,{answers:answers,recorded:recorded,checked:true});
+    setExam(ex2);examRef.current=ex2;
+    setTimeout(function(){try{var el=document.getElementById("mock-feedback");if(el)el.scrollIntoView({behavior:window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"})}catch(_e){}},60);
+  };
+  var nextQuestion=function(){
+    if(!exam.checked)return;
+    if(exam.idx+1>=qs2.length){finishExam(exam.answers,false);return}
+    var ex3=Object.assign({},exam,{idx:exam.idx+1,selected:null,checked:false});
     setExam(ex3);examRef.current=ex3;
     try{window.scrollTo(0,0)}catch(_e){}
   };
+  function termDetail(text){
+    var terms=(q.unitId&&bn[q.unitId])||[];
+    var low=" "+String(text||"").toLowerCase()+" ";
+    var best=null,bestScore=0;
+    terms.forEach(function(tm){
+      var score=0;var name=String(tm.term||"").toLowerCase();
+      if(name&&low.indexOf(name)>=0)score+=6;
+      name.split(/[^a-z0-9]+/).forEach(function(w){if(w.length>=4&&low.indexOf(w)>=0)score+=2});
+      String(tm.definition||"").toLowerCase().split(/[^a-z0-9]+/).forEach(function(w){if(w.length>=5&&low.indexOf(" "+w)>=0)score+=1});
+      if(score>bestScore){bestScore=score;best=tm}
+    });
+    return bestScore>=3?best:null;
+  }
+  function passageLine(){
+    if(!q.passage)return null;
+    var words={};
+    (q.options[q.answer]+" "+q.text).toLowerCase().split(/[^a-z0-9]+/).forEach(function(w){if(w.length>=4)words[w]=1});
+    var sentences=String(q.passage).match(/[^.!?]+[.!?]+/g)||[];
+    var best=null,bestScore=0;
+    sentences.forEach(function(sent){
+      var score=0;var low=sent.toLowerCase();
+      Object.keys(words).forEach(function(w){if(low.indexOf(w)>=0)score++});
+      if(score>bestScore){bestScore=score;best=sent.trim()}
+    });
+    if(!best||bestScore<2)return null;
+    return best.length>300?best.slice(0,297).trim()+"…":best;
+  }
+  var unitObj=q.unitId?(_t(exam.subjectId).units||[]).find(function(u){return u.id===q.unitId}):null;
+  var correctTerm=checked?termDetail(q.text+" "+q.options[q.answer]):null;
+  var chosenTerm=checked&&!isRight?termDetail(q.options[exam.selected]):null;
+  if(chosenTerm&&correctTerm&&chosenTerm.term===correctTerm.term)chosenTerm=null;
+  var evidence=checked?passageLine():null;
+  var congrats=["🎉 Congratulations — correct!","🎉 Well done — that's right!","🎉 Correct — great work!"][exam.idx%3];
   return C("div",{className:"pt-6",children:[
     C("div",{className:"flex flex-wrap items-center justify-between gap-2",children:[
       y("button",{type:"button",onClick:function(){setConfirmExit(true)},className:Gt,"aria-label":"Exit exam",children:"✕ Exit"}),
@@ -919,9 +957,9 @@ if(step==="exam"&&exam&&!result){
     ]}),
     y("div",{className:"mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface2)]",role:"progressbar","aria-valuenow":exam.idx+1,"aria-valuemin":1,"aria-valuemax":qs2.length,
       "aria-label":"Question "+(exam.idx+1)+" of "+qs2.length,
-      children:y("div",{className:"h-full rounded-full bg-[var(--accent)] transition-all",style:{width:((exam.idx)/qs2.length*100)+"%"}})}),
+      children:y("div",{className:"h-full rounded-full bg-[var(--accent)] transition-all",style:{width:((exam.idx+(checked?1:0))/qs2.length*100)+"%"}})}),
     y("p",{className:"mt-1.5 text-sm font-bold text-[var(--dim)]",
-      children:"Question "+(exam.idx+1)+" of "+qs2.length+" · "+q.topic+" · "+answeredCount+" answered · No skipping — answer this one to move next."}),
+      children:"Question "+(exam.idx+1)+" of "+qs2.length+" · "+q.topic+" · "+answeredCount+" answered · "+(checked?"Answer checked — read the detail below, then tap Next. The timer is still running.":"No skipping — answer this one to move next.")}),
     q.passage&&C("section",{className:bt+" mt-4","aria-label":"Reading passage",children:[
       y("h2",{className:"font-black",children:"📖 Passage — read it, then answer"}),
       y("div",{className:"mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap font-semibold leading-relaxed text-[var(--dim)]",children:q.passage})
@@ -931,14 +969,46 @@ if(step==="exam"&&exam&&!result){
       children:"🖼️ This question refers to a figure, table or passage in the paper. If you cannot see it here, check the PDF after the exam — choose your best answer now, there is no skipping."}),
     y("div",{className:"mt-4 space-y-2.5",role:"radiogroup","aria-label":"Answer choices",children:q.options.map(function(opt,oi){
       var chosen=exam.selected===oi;
-      return C("button",{type:"button",role:"radio","aria-checked":chosen,"aria-label":Ri[oi]+". "+opt,
-        onClick:function(){var ex4=Object.assign({},exam,{selected:oi});setExam(ex4);examRef.current=ex4},
-        className:"flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left text-lg font-bold min-h-14 "+(chosen?"border-[var(--accent)] bg-[var(--surface2)]":"border-[var(--border)] bg-[var(--surface)]"),
+      var cls="border-[var(--border)] bg-[var(--surface)]";
+      if(checked&&oi===q.answer)cls="border-[#2EAF6E] bg-[#E5F6EE] text-[#14532D]";
+      else if(checked&&chosen)cls="border-[#E05252] bg-[#FDE8E8] text-[#7F1D1D]";
+      else if(chosen)cls="border-[var(--accent)] bg-[var(--surface2)]";
+      return C("button",{type:"button",role:"radio","aria-checked":chosen,"aria-label":Ri[oi]+". "+opt,disabled:checked,
+        onClick:function(){if(exam.checked)return;var ex4=Object.assign({},exam,{selected:oi});setExam(ex4);examRef.current=ex4},
+        className:"flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left text-lg font-bold min-h-14 "+cls,
         children:[y("span",{className:"flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] font-black",children:Ri[oi]}),
-          y("span",{className:"flex-1 whitespace-pre-wrap",children:opt})]},oi);
+          y("span",{className:"flex-1 whitespace-pre-wrap",children:opt}),
+          checked&&oi===q.answer&&y("span",{"aria-hidden":true,children:"✅"}),
+          checked&&chosen&&oi!==q.answer&&y("span",{"aria-hidden":true,children:"❌"})]},oi);
     })}),
-    y("button",{type:"button",className:fi+" mt-5 w-full !py-4 text-lg",disabled:exam.selected==null,onClick:nextQuestion,
-      children:exam.selected==null?"Choose A, B, C or D first — no skipping":(exam.idx+1>=qs2.length?"Finish exam ✓":"Next question →")}),
+    checked&&C("section",{id:"mock-feedback",role:"status","aria-label":isRight?"Correct — answer detail":"Wrong — answer detail",className:"mt-5 scroll-mt-4 rounded-3xl border-2 p-5 "+(isRight?"border-[#2EAF6E] bg-[#E5F6EE] text-[#14532D]":"border-[#E05252] bg-[#FDE8E8] text-[#7F1D1D]"),children:[
+      y("h2",{className:"text-2xl font-black leading-snug",children:isRight?congrats:"❌ Not quite — wrong answer"}),
+      y("p",{className:"mt-1.5 font-bold leading-relaxed",children:isRight
+        ?"You chose "+Ri[exam.selected]+". "+q.options[exam.selected]+" — exactly right. Read the detail below, then go to the next question."
+        :"You chose "+Ri[exam.selected]+". "+q.options[exam.selected]+". The correct answer is "+Ri[q.answer]+". "+q.options[q.answer]+"."}),
+      C("div",{className:"mt-4 rounded-2xl bg-white/70 p-4",children:[
+        y("p",{className:"font-black",children:"✅ Correct answer: "+Ri[q.answer]+". "+q.options[q.answer]}),
+        correctTerm&&y("p",{className:"mt-2 font-semibold leading-relaxed",children:"Detail — "+correctTerm.term+": "+correctTerm.definition}),
+        correctTerm&&correctTerm.example&&y("p",{className:"mt-1.5 font-semibold leading-relaxed",children:"Example: "+correctTerm.example}),
+        evidence&&y("p",{className:"mt-2 font-semibold leading-relaxed",children:"From the passage: \u201C"+evidence+"\u201D"}),
+        !correctTerm&&!evidence&&y("p",{className:"mt-2 font-semibold leading-relaxed",children:"Detail: this is the correct answer for this "+q.topic+" question in the "+exam.year+" paper."+(unitObj&&unitObj.focus?" Unit focus: "+unitObj.focus:"")}),
+        (correctTerm||evidence)&&unitObj&&unitObj.focus&&y("p",{className:"mt-1.5 text-sm font-bold opacity-80",children:q.topic+" · "+unitObj.focus})
+      ]}),
+      !isRight&&C("div",{className:"mt-3 rounded-2xl bg-white/70 p-4",children:[
+        y("p",{className:"font-black",children:"❌ Your answer: "+Ri[exam.selected]+". "+q.options[exam.selected]}),
+        chosenTerm&&y("p",{className:"mt-2 font-semibold leading-relaxed",children:"Detail — "+chosenTerm.term+": "+chosenTerm.definition+" That is a different idea from what this question asks, so "+Ri[exam.selected]+" fails here."}),
+        !chosenTerm&&y("p",{className:"mt-2 font-semibold leading-relaxed",children:/[0-9]/.test(q.options[exam.selected])&&/[0-9]/.test(q.options[q.answer])
+          ?"Detail: your value "+q.options[exam.selected]+" is not the correct value "+q.options[q.answer]+". Rework this "+q.topic+" question step by step and check every number and unit — that is where the mark was lost."
+          :"Detail: \u201C"+q.options[exam.selected]+"\u201D does not answer what this question asks. Compare it word by word with the correct answer above — the difference between them is the lesson here."})
+      ]}),
+      !isRight&&y("p",{className:"mt-4 rounded-2xl bg-[#FFF3D6] p-3.5 font-black leading-relaxed text-[#8A5A00]",children:"🎯 Marked as a weak part: "+q.topic+". Saved to your weak spots — study this part again after the exam."}),
+      y("p",{className:"mt-4 font-black leading-relaxed",children:exam.idx+1>=qs2.length?"That was the last question. Ready to see your result?":"Ready for the next one? Tap Next — question "+(exam.idx+2)+" of "+qs2.length+" is waiting. The timer is still running."})
+    ]}),
+    !checked
+      ?y("button",{type:"button",className:fi+" mt-5 w-full !py-4 text-lg",disabled:exam.selected==null,onClick:checkAnswer,
+        children:exam.selected==null?"Choose A, B, C or D first — no skipping":"Check my answer ✓"})
+      :y("button",{type:"button",className:fi+" mt-5 w-full !py-4 text-lg",onClick:nextQuestion,
+        children:exam.idx+1>=qs2.length?"See my result →":"Next question →"}),
     confirmExit&&C("div",{className:"fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center",role:"dialog","aria-modal":"true","aria-label":"Exam in progress warning",children:[
       C("div",{className:"w-full max-w-md rounded-3xl bg-[var(--surface)] p-5 shadow-2xl",children:[
         y("h2",{className:"text-xl font-black",children:"⚠️ Exam in progress"}),
@@ -1032,7 +1102,8 @@ if(step==="intro"&&subj&&year){
       y("ul",{className:"mt-3 space-y-2 font-semibold leading-relaxed",children:[
         y("li",{children:"📄 "+iqs.length+" questions — the complete "+year+" "+versionLabel+" paper, worked one by one here in the web. The PDF file for this year also contains other versions/rounds, so it can look bigger."}),
         y("li",{children:"⏱️ Timer: 2 hours. When time finishes, the exam submits by itself."}),
-        y("li",{children:"🚫 No skipping: you must answer A, B, C or D to move to the next question, and answers lock when you move on."}),
+        y("li",{children:"🚫 No skipping: you must answer A, B, C or D to move to the next question, and your answer locks when you check it."}),
+        y("li",{children:"✅ Instant answer: when you check, you see the correct answer and its detail at that time — congratulations if you are right; if you are wrong, that part is marked and saved as a weak spot. Then tap Next. The timer keeps running while you read."}),
         y("li",{children:"🎯 At the end you get your score, the parts you got wrong are saved as weak spots, and we recommend what to study again."}),
         last&&y("li",{children:"🏁 Your last try: "+last.score+"/"+last.total+" ("+last.percent+"%) · "+fmtDate(last.finishedAt)})
       ]}),
@@ -1074,7 +1145,7 @@ if(step==="years"&&subj){
 /* ---------- Choose what to do ---------- */
 if(step==="options"&&subj){
   var options=[
-    {mode:"work",icon:"✍️",title:"Work here",desc:"Mock exam in the web — whole paper, one by one, 2 hour timer, no skipping. Score and weak parts at the end."},
+    {mode:"work",icon:"✍️",title:"Work here",desc:"Mock exam in the web — whole paper, one by one, 2 hour timer, no skipping. Instant answer with detail after each question; wrong parts saved as weak spots."},
     {mode:"see",icon:"📄",title:"See PDF",desc:"Open the exam paper PDF and read it here."},
     {mode:"download",icon:"⬇️",title:"Download PDF",desc:"Save the exam paper PDF to your phone."}
   ];
