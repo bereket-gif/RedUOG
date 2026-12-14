@@ -21,7 +21,14 @@
 // (study-app-a9146) and EVERYTHING (profile, progress, weak spots, Buro
 // chats, notes, mock exams, admin registry/files/overrides) syncs
 // permanently to Firestore under each account — see the cloud sync
-// module below. localStorage stays as the offline fallback. Buro
+// module below. Every sign-up/sign-in also mirrors the account to
+// reduogRegistry/{uid}; the admin panel lists EVERY signed-up account
+// from Firestore (users/* + reduogRegistry/*), never only the accounts
+// created in this browser. That cross-account read needs the Firestore
+// rules that let admin@gmail.com read users/reduogRegistry (owner step
+// in the Firebase console); until they are published the admin panel
+// shows this device's accounts plus a banner saying so, and no data is
+// cleared. localStorage stays as the offline fallback. Buro
 // asks a free public AI model from the browser (no key needed), with
 // the unit-definitions tutor below kept only as an offline fallback.
 (function () {
@@ -41,7 +48,19 @@
     return { accounts: [], sessions: {}, files: [], nextFileId: 1 };
   }
   function save(db) {
-    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    try {
+      // Never clear saved accounts: refuse to overwrite a stored db that
+      // has accounts (or unreadable saved data) with an empty one.
+      if (!db.accounts || db.accounts.length === 0) {
+        var raw = localStorage.getItem(DB_KEY);
+        if (raw && raw.length > 2) {
+          var prev = null;
+          try { prev = JSON.parse(raw); } catch (e) {}
+          if (!prev || (prev.accounts && prev.accounts.length > 0)) return;
+        }
+      }
+      localStorage.setItem(DB_KEY, JSON.stringify(db));
+    } catch (e) {}
   }
   function hex(buf) {
     return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
@@ -134,8 +153,11 @@
   // changes keep syncing (debounced). Offline: local storage stays the
   // fallback and sync resumes when the network returns.
   // Admin: signing in as admin also signs into Firebase as
-  // admin@gmail.com (provisioned by the owner in the Firebase console
-  // with the admin password; never created from this client). The admin registry (every student account/progress/
+  // admin@gmail.com. That Firebase account is created on the first
+  // admin sign-in, only after the local admin password check passes,
+  // so no console user-creation step is needed; if it already exists
+  // with a different password the owner resets it in the console.
+  // The admin registry (every student account/progress/
   // activity the admin has seen), library files, blocks, edits,
   // password resets and deletes are stored permanently under the admin
   // account and merged back on any device. Students also mirror a
@@ -152,6 +174,10 @@
   var syncState = {};      // email -> {pulling:Promise, pulledAt:ms, pushedHash:""}
   var pushTimers = {};
   var adminSync = { pulledAt: 0, pulling: null, pushedHash: "" };
+  // Last known admin-cloud state, for the admin banner + diagnostics.
+  var cloudStatus = { adminAuth: null, adminAuthError: "", registryReadable: null,
+    usersReadable: null, studentsFromCloud: 0, lastAdminPullAt: 0 };
+  try { window.__reduogCloud = cloudStatus; } catch (e) {}
   var rawSetItem = null, rawRemoveItem = null;
   try {
     rawSetItem = localStorage.setItem.bind(localStorage);
@@ -182,7 +208,8 @@
     m.mockHistory = m.mockHistory || 0; m.mockProgress = m.mockProgress || 0;
     m.chatDeleted = m.chatDeleted || {}; m.noteDeleted = m.noteDeleted || {};
     m.lastPush = m.lastPush || 0; m.lastPull = m.lastPull || 0;
-    m.registryTried = !!m.registryTried; m.adminStateTried = !!m.adminStateTried;
+    m.registryHash = m.registryHash || ""; m.registryAt = m.registryAt || 0;
+    m.adminStateAt = m.adminStateAt || 0;
     return m;
   }
   function saveMeta(email, m) { lsSet(SYNC_META_PREFIX + email, JSON.stringify(m)); }
@@ -229,14 +256,16 @@
     try {
       var sess = await fbAuthCall("signInWithPassword", email, password);
       fbStoreSession(admin, sess);
+      fbEnsure.lastError = "";
       return sess;
     } catch (e) {
-      if (!create) return null;
+      if (!create) { fbEnsure.lastError = e.fbCode || e.message || ""; return null; }
       try {
         var created = await fbAuthCall("signUp", email, password);
         fbStoreSession(admin, created);
+        fbEnsure.lastError = "";
         return created;
-      } catch (e2) { return null; }
+      } catch (e2) { fbEnsure.lastError = e2.fbCode || e2.message || ""; return null; }
     }
   }
   async function fbSessionFor(email, admin) {
@@ -312,15 +341,36 @@
       return false;
     }
   }
+  // List every document id in a collection (paginated, so the admin
+  // panel is not capped at the first page of students).
+  // Returns null when the rules deny the list, [] when it is empty.
   async function fsList(path, sess) {
+    var ids = [], pageToken = "";
     try {
-      var res = await timedFetch(fsUrl(path) + "?pageSize=300", { headers: { authorization: "Bearer " + sess.idToken } });
-      if (!res.ok) return null;
-      var data = await res.json().catch(function () { return {}; });
-      return (data.documents || []).map(function (d) {
-        return String(d.name || "").split("/").pop();
-      }).filter(Boolean);
-    } catch (e) { return null; }
+      for (var page = 0; page < 50; page++) {
+        var url = fsUrl(path) + "?pageSize=300" +
+          (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+        var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
+        if (!res.ok) return page === 0 ? null : ids;
+        var data = await res.json().catch(function () { return {}; });
+        (data.documents || []).forEach(function (d) {
+          var id = String(d.name || "").split("/").pop();
+          if (id) ids.push(decodeURIComponent(id));
+        });
+        pageToken = data.nextPageToken || "";
+        if (!pageToken) break;
+      }
+      return ids;
+    } catch (e) { return ids.length ? ids : null; }
+  }
+  async function mapBatch(items, size, fn) {
+    var out = new Array(items.length);
+    for (var i = 0; i < items.length; i += size) {
+      var slice = items.slice(i, i + size);
+      var results = await Promise.all(slice.map(function (item, j) { return fn(item, i + j); }));
+      results.forEach(function (r, j) { out[i + j] = r; });
+    }
+    return out;
   }
   // Trim a cloud copy until it fits one Firestore document (local copy untouched).
   function fitCloud(obj, trims) {
@@ -585,7 +635,10 @@
     if (!docs) return false;
     var hash = hashStr(JSON.stringify([docs.account, docs.chats, docs.notes, docs.mock]));
     var st = syncState[email] || (syncState[email] = {});
-    if (!keepalive && st.pushedHash === hash) return true;
+    if (!keepalive && st.pushedHash === hash) {
+      await registryMirror(email, sess, docs);
+      return true;
+    }
     var base = "users/" + encodeURIComponent(sess.uid) + "/sync/";
     var results = await Promise.all([
       fsPatch(base + "account", sess, docs.account, Math.max(docs.accountAt, docs.now), keepalive),
@@ -596,7 +649,9 @@
       fsPatch("users/" + encodeURIComponent(sess.uid), sess,
         { email: email, updatedAt: docs.now }, docs.now, keepalive)
     ]);
-    var ok = results.slice(0, 4).every(Boolean);
+    // The parent users/{uid} doc counts too: it is what lets the admin
+    // list this account, so a failed parent write must retry.
+    var ok = results.every(Boolean);
     if (!ok) {
       st.retries = (st.retries || 0) + 1;
       if (st.retries <= 6) {
@@ -608,27 +663,42 @@
     if (ok) {
       st.pushedHash = hash;
       var meta = metaFor(email); meta.lastPush = Date.now(); saveMeta(email, meta);
-      maybeRegistryMirror(email, sess, docs);
+      await registryMirror(email, sess, docs);
     }
     return ok;
   }
-  // Future-rules paths (silently skipped while Firestore rules deny them):
-  // mirror a registry copy the admin can list, and read admin overrides.
-  function maybeRegistryMirror(email, sess, docs) {
-    var meta = metaFor(email);
-    if (meta.registryTried) return;
-    meta.registryTried = true; saveMeta(email, meta);
-    var snap = clone(docs.account.account);
-    snap.attempts = (snap.attempts || []).slice(0, 500);
-    snap.activity = (snap.activity || []).slice(0, 100);
-    snap.mockHistory = docs.mock.history;
-    fsPatch("reduogRegistry/" + encodeURIComponent(sess.uid), sess,
-      { account: snap }, Date.now()).catch(function () {});
+  // Mirror this account to reduogRegistry/{uid} on every change so the
+  // admin panel can list every signed-up student. While the Firestore
+  // rules still deny that path the write fails silently and is retried
+  // on later pushes (throttled), so publishing the rules is enough —
+  // the next sign-in/push mirrors the account with no other step.
+  async function registryMirror(email, sess, docs) {
+    try {
+      var snap = clone(docs.account.account);
+      snap.uid = sess.uid;
+      snap.attempts = (snap.attempts || []).slice(0, 500);
+      snap.activity = (snap.activity || []).slice(0, 100);
+      snap.mockHistory = (docs.mock.history || []).slice(0, 50);
+      var fitted = fitCloud({ account: snap }, [
+        function (c) { c.account.attempts = c.account.attempts.slice(0, 150);
+          c.account.activity = c.account.activity.slice(0, 40); },
+        function (c) { c.account.attempts = c.account.attempts.slice(0, 40);
+          c.account.activity = c.account.activity.slice(0, 15); c.account.mockHistory = []; }
+      ]);
+      var hash = hashStr(JSON.stringify(fitted));
+      var meta = metaFor(email);
+      if (meta.registryHash === hash) return true;
+      if (meta.registryAt && Date.now() - meta.registryAt < 30000) return false;
+      meta.registryAt = Date.now(); saveMeta(email, meta);
+      var ok = await fsPatch("reduogRegistry/" + encodeURIComponent(sess.uid), sess,
+        fitted, Date.now());
+      if (ok) { meta = metaFor(email); meta.registryHash = hash; saveMeta(email, meta); }
+      return ok;
+    } catch (e) { return false; }
   }
   async function maybeApplyAdminState(db, email, sess) {
     var meta = metaFor(email);
-    if (meta.adminStateTried) return;
-    meta.adminStateTried = true; saveMeta(email, meta);
+    meta.adminStateAt = Date.now(); saveMeta(email, meta);
     db = load();
     var snapshotRaw = lsGet(DB_KEY);
     var a = find(db, email);
@@ -692,11 +762,13 @@
           setTimeout(function () { ensureStudentSync(load(), email, true); }, 10000);
           return null;
         }
-        maybeApplyAdminState(db, email, sess).catch(function () {});
+        // Awaited: a block/reset/edit by the admin must be applied
+        // before sign-in completes, not race with it.
+        await maybeApplyAdminState(db, email, sess).catch(function () {});
         st.pulledAt = Date.now();
         st.pullOk = true;
         scheduleStudentPush(email);
-        return a;
+        return find(load(), email) || a;
       } catch (e) { return null; }
       finally { st.pulling = null; }
     })();
@@ -738,36 +810,81 @@
     }
     db.files.sort(function (x, y) { return String(y.createdAt || "").localeCompare(String(x.createdAt || "")); });
   }
+  // Pull EVERY signed-up account into the admin view: the admin's own
+  // saved registry, every student's reduogRegistry mirror, and every
+  // users/{uid}/sync/account document. Sources are merged (newer wins,
+  // lists unioned) and nothing local is removed except accounts the
+  // admin deleted. If the Firestore rules still deny the cross-account
+  // reads, the local/own-registry accounts still show and cloudStatus
+  // records the denial for the admin banner — data is never cleared.
   async function adminPull(db) {
     var sess = await fbSessionFor(ADMIN_EMAIL, true);
-    if (!sess) return false;
+    if (!sess) { cloudStatus.adminAuth = false; updateAdminCloudBanner(); return false; }
+    cloudStatus.adminAuth = true;
     var doc = await fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess);
-    if (doc.denied) return false;
     var state = doc.data || {};
     var registry = clone(state.registry || {});
     var overrides = state.overrides || {};
-    // Future-rules paths: students who mirrored to the registry, and a
-    // direct student list when rules allow the admin email to read them.
+    function take(snap, updatedAt) {
+      if (!snap || !snap.email) return;
+      var email = String(snap.email).toLowerCase();
+      if (email === ADMIN_EMAIL) return;
+      snap.email = email;
+      var prev = registry[email];
+      if (!prev) { registry[email] = snap; return; }
+      var newer = (updatedAt || 0) > (prev.syncUpdatedAt || 0) ||
+        (snap.syncUpdatedAt || 0) > (prev.syncUpdatedAt || 0);
+      var keep = newer ? snap : prev, other = newer ? prev : snap;
+      keep.mockHistory = unionBy(keep.mockHistory, other.mockHistory, function (x) {
+        return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+      }, 50);
+      keep.attempts = unionBy(keep.attempts, other.attempts, function (x) {
+        return [x.questionId, x.createdAt, x.correct].join("|");
+      }, 500);
+      keep.activity = unionBy(keep.activity, other.activity, function (x) {
+        return [x.type, x.detail, x.createdAt].join("|");
+      }, 100);
+      registry[email] = keep;
+    }
     var registryIds = await fsList("reduogRegistry", sess);
+    cloudStatus.registryReadable = registryIds !== null;
     if (registryIds) {
-      for (var r = 0; r < registryIds.length; r++) {
-        var rd = await fsGet("reduogRegistry/" + encodeURIComponent(registryIds[r]), sess);
-        if (rd.data && rd.data.account && rd.data.account.email) {
-          var prev = registry[rd.data.account.email];
-          if (!prev || (rd.updatedAt || 0) > (prev.syncUpdatedAt || 0)) registry[rd.data.account.email] = rd.data.account;
-        }
-      }
+      var regDocs = await mapBatch(registryIds, 10, function (id) {
+        return fsGet("reduogRegistry/" + encodeURIComponent(id), sess);
+      });
+      regDocs.forEach(function (rd) {
+        if (rd.data && rd.data.account) take(rd.data.account, rd.updatedAt);
+      });
     }
     var userIds = await fsList("users", sess);
+    cloudStatus.usersReadable = userIds !== null;
     if (userIds) {
-      for (var u = 0; u < userIds.length; u++) {
-        if (userIds[u] === sess.uid) continue;
-        var ud = await fsGet("users/" + encodeURIComponent(userIds[u]) + "/sync/account", sess);
-        if (ud.data && ud.data.account && ud.data.account.email) {
-          var prevU = registry[ud.data.account.email];
-          if (!prevU || (ud.updatedAt || 0) > (prevU.syncUpdatedAt || 0)) registry[ud.data.account.email] = ud.data.account;
+      var studentIds = userIds.filter(function (id) { return id !== sess.uid; });
+      var userDocs = await mapBatch(studentIds, 10, async function (id) {
+        var ud = await fsGet("users/" + encodeURIComponent(id) + "/sync/account", sess);
+        if (ud.data && ud.data.account && ud.data.account.email) return ud;
+        // Account doc missing: the parent doc still proves the sign-up.
+        var pd = await fsGet("users/" + encodeURIComponent(id), sess);
+        if (pd.data && pd.data.email) {
+          return { data: { account: { email: pd.data.email, provider: "firebase",
+            role: "student", blocked: false, createdAt: "", kyc: null, profile: null,
+            attempts: [], sessions: [], units: [], activity: [],
+            syncUpdatedAt: pd.updatedAt || 0, profileUpdatedAt: 0 } },
+            updatedAt: pd.updatedAt || 0 };
         }
-      }
+        return ud;
+      });
+      userDocs.forEach(function (ud) {
+        if (ud.data && ud.data.account) take(ud.data.account, ud.updatedAt);
+      });
+    }
+    cloudStatus.studentsFromCloud = Object.keys(registry).length;
+    cloudStatus.lastAdminPullAt = Date.now();
+    // Nothing readable at all: keep local data exactly as it is and do
+    // not let a later push overwrite the cloud registry.
+    if (doc.denied && !cloudStatus.registryReadable && !cloudStatus.usersReadable) {
+      updateAdminCloudBanner();
+      return false;
     }
     db = load();
     var snapshotRaw = lsGet(DB_KEY);
@@ -818,8 +935,10 @@
     saveMerged(db, snapshotRaw);
     adminSync.pulledAt = Date.now();
     adminSync.pullOk = true;
+    updateAdminCloudBanner();
     return true;
   }
+
   async function adminPush(keepalive) {
     var sess = await fbSessionFor(ADMIN_EMAIL, true);
     if (!sess) return false;
@@ -837,6 +956,11 @@
       if (a.role === "admin" || a.email === ADMIN_EMAIL) return;
       registry[a.email] = registrySnapshot(a, db);
     });
+    // Never clear the permanent admin data: an empty local registry
+    // (fresh browser, pull not merged yet) must not overwrite the cloud.
+    if (Object.keys(registry).length === 0 &&
+        Object.keys(adminOverrides(db)).length === 0 &&
+        db.files.length === 0 && !Object.keys(db.fileDeleted || {}).length) return true;
     var filesMeta = db.files.map(function (f) {
       return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
         fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
@@ -849,7 +973,13 @@
       function (c) { Object.keys(c.registry).forEach(function (e) {
         c.registry[e].attempts = c.registry[e].attempts.slice(0, 40);
         c.registry[e].activity = c.registry[e].activity.slice(0, 15);
-        c.registry[e].mockHistory = []; }); }
+        c.registry[e].mockHistory = []; }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = c.registry[e].attempts.slice(0, 10);
+        c.registry[e].activity = c.registry[e].activity.slice(0, 5); }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = []; c.registry[e].activity = [];
+        c.registry[e].sessions = []; c.registry[e].units = []; }); }
     ]);
     var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(","));
     if (!keepalive && adminSync.pushedHash === hash) return true;
@@ -861,19 +991,20 @@
       if (!f.url) continue;
       await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/file-" + f.id,
         sess, { file: f }, Date.now(), keepalive);
-      // Future-rules copy students can read once rules allow it.
-      fsPatch("reduogAdmin/file-" + f.id, sess, { file: f }, Date.now()).catch(function () {});
+      // Copy students can read once the rules allow it.
+      await fsPatch("reduogAdmin/file-" + f.id, sess, { file: f }, Date.now()).catch(function () {});
     }
-    // Future-rules docs students may read: ONLY their own override and
-    // the public library file list. The registry above stays in the
-    // admin-only document and is never written to a student-readable path.
-    fsPatch("reduogAdmin/files", sess,
+    // Docs students may read: ONLY their own override and the public
+    // library file list. The registry above stays in the admin-only
+    // document and is never written to a student-readable path.
+    await fsPatch("reduogAdmin/files", sess,
       { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 },
       Date.now()).catch(function () {});
-    Object.keys(adminOverrides(db)).forEach(function (email) {
-      fsPatch("reduogAdmin/overrides/" + encodeURIComponent(email), sess,
-        { override: adminOverrides(db)[email] }, Date.now()).catch(function () {});
-    });
+    var overrideEmails = Object.keys(adminOverrides(db));
+    for (var o = 0; o < overrideEmails.length; o++) {
+      await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
+        { override: adminOverrides(db)[overrideEmails[o]] }, Date.now()).catch(function () {});
+    }
     if (!ok) {
       adminSync.retries = (adminSync.retries || 0) + 1;
       if (adminSync.retries <= 6) {
@@ -891,7 +1022,7 @@
   }
   async function ensureAdminSync(db, force) {
     if (adminSync.pulling) return adminSync.pulling;
-    if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 60 * 1000) return null;
+    if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 15 * 1000) return null;
     adminSync.pulling = (async function () {
       try {
         var ok = await adminPull(db);
@@ -901,6 +1032,55 @@
       finally { adminSync.pulling = null; }
     })();
     return adminSync.pulling;
+  }
+
+  // Admin-only notice while the cross-account cloud read is not live
+  // yet (Firestore rules not published, or the Firebase admin account
+  // exists with a different password). It disappears by itself once
+  // the admin can read every signed-up account from Firestore.
+  var adminBannerDismissed = false;
+  function updateAdminCloudBanner() {
+    try {
+      if (typeof document === "undefined" || !document.body) return;
+      var existing = document.getElementById("reduog-admin-cloud-banner");
+      var db = load();
+      var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      var isAdmin = !!(sess && sess.email === ADMIN_EMAIL);
+      var cloudOk = cloudStatus.adminAuth === true &&
+        (cloudStatus.registryReadable === true || cloudStatus.usersReadable === true);
+      if (!isAdmin || cloudOk || adminBannerDismissed ||
+          (cloudStatus.adminAuth === null && cloudStatus.registryReadable === null)) {
+        if (existing) existing.remove();
+        return;
+      }
+      var text = cloudStatus.adminAuth === false
+        ? "Admin cloud is not connected, so this panel shows accounts saved on this device only. " +
+          "Check the Firebase admin account (Authentication) — no student data has been deleted."
+        : "This panel shows accounts saved on this device only. Publish the Firestore rules for " +
+          "admin@gmail.com (Firebase console) to see every signed-up student here. No data has been deleted.";
+      if (!existing) {
+        existing = document.createElement("div");
+        existing.id = "reduog-admin-cloud-banner";
+        existing.setAttribute("role", "status");
+        existing.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));" +
+          "z-index:70;background:#FFF3D6;color:#5C3D00;border:1px solid #E8A33D;border-radius:14px;" +
+          "padding:10px 12px;font-size:13px;font-weight:700;line-height:1.45;display:flex;gap:10px;align-items:flex-start;" +
+          "box-shadow:0 8px 24px rgba(0,0,0,.35)";
+        var span = document.createElement("span");
+        span.style.flex = "1";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Dismiss";
+        btn.style.cssText = "background:#E8A33D;color:#1C1503;border:0;border-radius:10px;" +
+          "padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer";
+        btn.onclick = function () { adminBannerDismissed = true; updateAdminCloudBanner(); };
+        existing.appendChild(span);
+        existing.appendChild(btn);
+        document.body.appendChild(existing);
+      }
+      existing.firstChild.textContent = text;
+    } catch (e) {}
   }
 
   // Watch the app's own localStorage writes (chats, notes, mock exam) so
@@ -979,7 +1159,8 @@
         var db = load();
         var token = lsGet("study-app-token");
         var sess = token && db.sessions[token];
-        if (sess && sess.email !== ADMIN_EMAIL) ensureStudentSync(db, sess.email, false);
+        if (sess && sess.email === ADMIN_EMAIL) ensureAdminSync(db, false);
+        else if (sess) ensureStudentSync(db, sess.email, false);
       }
     });
     window.addEventListener("pagehide", flushSync);
@@ -1282,6 +1463,15 @@
     return tutor(args);
   }
 
+  // The cloud pull merges into a fresh local copy while an action is
+  // running. Merge that copy back into the action's db before saving
+  // and pushing, so the push can never overwrite newer cloud data
+  // (profile, KYC, blocked state) with the action's older copy.
+  function mergeFreshInto(db) {
+    try { mergeDbInto(db, load()); } catch (e) {}
+    return db;
+  }
+
   var actions = {
     signUp: async function (db, args) {
       var email = String(args.email).trim().toLowerCase();
@@ -1296,7 +1486,14 @@
       if (fbSess) {
         var mergedUp = await withTimeout(ensureStudentSync(db, email, true), 9000);
         if ((mergedUp && mergedUp.blocked) || a.blocked) throw new Error(BLOCKED);
-        scheduleStudentPush(email);
+        // Save + push now (not later) so this signed-up account is in
+        // Firestore — users/{uid} and the reduogRegistry mirror — and
+        // the admin panel can list it from any device.
+        mergeFreshInto(db);
+        a = find(db, email) || a;
+        if (a.blocked) throw new Error(BLOCKED);
+        save(db);
+        await withTimeout(studentPush(email), 12000);
       }
       return { token: startSession(db, a), account: accountOut(a) };
     },
@@ -1313,16 +1510,23 @@
         if (!admin) { admin = newAccount(email, "local", "admin"); db.accounts.push(admin); }
         admin.role = "admin"; admin.blocked = false; admin.provider = "local";
         log(admin, "admin_signed_in", email);
-        // Permanent admin cloud: sign into Firebase as admin. The admin
-        // Firebase account is provisioned by the owner in the Firebase
-        // console (admin@gmail.com with the admin password) — it is never
-        // created/claimed from this client. Pull the registry, library
-        // files and overrides from any device, then push merged.
-        var adminFb = await withTimeout(fbEnsure(email, String(args.password).trim(), false, true), 9000);
+        // Permanent admin cloud: sign into Firebase as admin. The local
+        // admin password check above already passed, so creating the
+        // Firebase admin@gmail.com account here (first sign-in only,
+        // with the same admin password) is safe and removes the manual
+        // console user-creation step. If that account already exists
+        // with a different password, cloud sync stays off and the
+        // banner says so until the owner resets it in the console.
+        // Then pull every signed-up account, files and overrides.
+        save(db);
+        var adminFb = await withTimeout(fbEnsure(email, String(args.password), true, true), 9000);
+        cloudStatus.adminAuth = !!adminFb;
+        cloudStatus.adminAuthError = adminFb ? "" : (fbEnsure.lastError || "");
         if (adminFb) {
-          await withTimeout(ensureAdminSync(db, true), 25000);
+          await withTimeout(ensureAdminSync(db, true), 45000);
           scheduleAdminPush();
         }
+        updateAdminCloudBanner();
         return { token: startSession(db, admin), account: accountOut(admin) };
       }
       var a = find(db, email);
@@ -1342,8 +1546,12 @@
         ensureProfile(a);
         var mergedIn = await withTimeout(ensureStudentSync(db, email, true), 25000);
         if ((mergedIn && mergedIn.blocked) || a.blocked) throw new Error(BLOCKED);
+        mergeFreshInto(db);
+        a = find(db, email) || a;
+        if (a.blocked) throw new Error(BLOCKED);
         log(a, "signed_in", email);
-        scheduleStudentPush(email);
+        save(db);
+        await withTimeout(studentPush(email), 12000);
         return { token: startSession(db, a), account: accountOut(a) };
       }
       // Local sign-in: also establish the Firebase session with the same
@@ -1354,8 +1562,12 @@
         var mergedLocal = await withTimeout(ensureStudentSync(db, email, true), 25000);
         if ((mergedLocal && mergedLocal.blocked) || a.blocked) throw new Error(BLOCKED);
       }
+      mergeFreshInto(db);
+      a = find(db, email) || a;
+      if (a.blocked) throw new Error(BLOCKED);
       log(a, "signed_in", email);
-      scheduleStudentPush(email);
+      save(db);
+      await withTimeout(studentPush(email), 12000);
       return { token: startSession(db, a), account: accountOut(a) };
     },
     firebaseSignIn: async function (db, args) {
@@ -1380,8 +1592,12 @@
       }
       var mergedFb = await withTimeout(ensureStudentSync(db, email, true), 25000);
       if ((mergedFb && mergedFb.blocked) || a.blocked) throw new Error(BLOCKED);
+      mergeFreshInto(db);
+      a = find(db, email) || a;
+      if (a.blocked) throw new Error(BLOCKED);
       log(a, "signed_in", email);
-      scheduleStudentPush(email);
+      save(db);
+      await withTimeout(studentPush(email), 12000);
       return { token: startSession(db, a), account: accountOut(a) };
     },
     signOut: async function (db, args) {
@@ -1471,7 +1687,11 @@
     },
     adminListUsers: async function (db, args) {
       requireAdmin(db, args.token);
-      return { users: db.accounts.map(userOut) };
+      updateAdminCloudBanner();
+      var users = db.accounts.map(userOut).sort(function (x, y) {
+        return String(y.createdAt || "").localeCompare(String(x.createdAt || ""));
+      });
+      return { users: users, cloud: clone(cloudStatus) };
     },
     adminSetBlocked: async function (db, args) {
       requireAdmin(db, args.token);
@@ -1568,6 +1788,7 @@
         unitsInProgress: students.flatMap(function (a) { return a.units; }).filter(function (u) { return u.status === "in_progress"; }).length,
         totalActivity: db.accounts.reduce(function (n, a) { return n + a.activity.length; }, 0),
         libraryFiles: db.files.length,
+        cloud: clone(cloudStatus),
         recentActivity: recent.slice(0, 30)
       };
     },
@@ -1593,7 +1814,7 @@
         var preDb = load();
         var preSess = body.args && body.args.token && preDb.sessions[body.args.token];
         if (preSess && preSess.email === ADMIN_EMAIL) {
-          await withTimeout(ensureAdminSync(preDb, false), 25000);
+          await withTimeout(ensureAdminSync(preDb, false), 45000);
         } else if (preSess) {
           await withTimeout(ensureStudentSync(preDb, preSess.email, false), 25000);
         }
