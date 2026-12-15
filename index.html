@@ -1311,6 +1311,45 @@
     var low = String(text || "").toLowerCase().trim().replace(/[.!?]+$/, "").trim();
     return /^(i said\s+)?(can you\s+)?(please\s+)?(just\s+)?explain(\s+(it|this|that|again|now|please))*$/.test(low);
   }
+  // The correct letter is NEVER written into a Buro message (no [key:X]
+  // for the student to see). When the student answers A-D, work the
+  // correct letter out from the question itself: the quoted definition
+  // belongs to exactly one lesson term, and that term is one choice.
+  // Old saved chats may still contain a [key:X]; read it if present.
+  function correctLetterForQuestion(prev) {
+    var text = String(prev || "");
+    var old = text.match(/\[key:([A-D])\]/i);
+    if (old) return { letter: old[1].toUpperCase(), entry: null };
+    var quoted = (text.match(/"([^"]+)"/) || [])[1] || "";
+    var choices = {};
+    text.split("\n").forEach(function (line) {
+      var m = line.trim().match(/^([A-D])\.\s+(.+)$/);
+      if (m) choices[m[1]] = m[2].trim();
+    });
+    var entry = null;
+    if (quoted) {
+      entry = KB.filter(function (e) { return e.def === quoted; })[0]
+        || matchEntry(quoted);
+    }
+    if (entry) {
+      for (var L in choices) {
+        if (choices[L].toLowerCase() === entry.term.toLowerCase()) {
+          return { letter: L, entry: entry };
+        }
+      }
+    }
+    return { letter: "", entry: entry };
+  }
+  function isAskQuestion(text) {
+    var low = String(text || "").toLowerCase().trim();
+    if (isExplainOnly(text) || /do not ask|don't ask|dont ask|no questions? yet/.test(low)) return false;
+    return /^(please\s+|can you\s+)?(ask me a question|give me a (practice\s+)?question|quiz me|practice question)\b/.test(low);
+  }
+  function isExplainIntent(text) {
+    var low = String(text || "").toLowerCase();
+    return isExplainOnly(text) || isBareExplain(text) || isExplainMore(text)
+      || /\bexplain\b|full detail|give me a hint|i am studying/.test(low);
+  }
   function parseShared(text) {
     var t = String(text || "");
     var sh = {
@@ -1608,10 +1647,11 @@
     var prev = (msgs[msgs.length - 2] || {}).content || "";
     var low = last.toLowerCase().trim();
     if (/^[a-d]\.?$/.test(low) && /please choose a, b, c, or d/i.test(prev)) {
-      var key = (prev.match(/\[key:([A-D])\]/) || [])[1];
+      var graded = correctLetterForQuestion(prev);
+      var key = graded.letter;
       var picked = low[0].toUpperCase();
       var right = key && picked === key;
-      var qEntry = lastEntry(msgs);
+      var qEntry = graded.entry || lastEntry(msgs);
       return (right ? "Correct! Well done." : "Not quite — the correct answer is " + (key || "?") + ".") +
         (qEntry ? "\n\nRemember: " + qEntry.term + " — " + qEntry.def : "") +
         "\n\n" + NEXT_LINE;
@@ -1639,7 +1679,7 @@
     if (/^(no|not now|no, not now)/.test(low) && /reply yes or no/i.test(prev)) {
       return "No problem. We will not start that. What would you like instead — an explanation, a practice question, or a different topic?";
     }
-    if (!isExplainOnly(last) && !/do not ask|don't ask|dont ask|no questions? yet/.test(low) && /^(please\s+|can you\s+)?(ask me a question|give me a (practice\s+)?question|quiz me|practice question)\b/.test(low)) {
+    if (isAskQuestion(last)) {
       var pool = unitEntries(args);
       if (pool.length < 2) pool = KB.filter(function (e) { return e.subject === args.subject; }).slice(0, 8);
       if (pool.length >= 2) {
@@ -1657,7 +1697,7 @@
         var letters = ["A", "B", "C", "D"];
         return "Question: Which term means this?\n\"" + t.def + "\"\n\n" +
           choices.map(function (c, i) { return letters[i] + ". " + c; }).join("\n") +
-          "\n\n[key:" + letters[pos] + "]\nPlease choose A, B, C, or D.";
+          "\n\nPlease choose A, B, C, or D.";
       }
     }
     if (/^(continue|next topic|go on|next)\b/.test(low)) {
@@ -1665,6 +1705,9 @@
     }
     if (isExplainMore(last)) {
       return explainMoreReply(args, msgs);
+    }
+    if (/explain this unit|explain the unit/.test(low)) {
+      return explainEntry(args, nextEntry(args, msgs), msgs);
     }
     if (/create|make|start|teach|video|notes|plan|begin/.test(low) && !/explain|what is|define/.test(low)) {
       var cannot = /video/.test(low);
@@ -1698,7 +1741,9 @@
     if (/^(hi|hello|hey|selam|salam|good morning|good afternoon|good evening)[!. ]*$/i.test(String(lastMsg).trim())) {
       return greetingReply(args, args.messages || []);
     }
-    if (isExplainOnly(lastMsg) || isBareExplain(lastMsg) || isExplainMore(lastMsg)) {
+    var prevMsg = ((args.messages || [])[(args.messages || []).length - 2] || {}).content || "";
+    var isAnswer = /^[a-d]\.?$/i.test(String(lastMsg).trim()) && /please choose a, b, c, or d/i.test(prevMsg);
+    if (isExplainIntent(lastMsg) || isAskQuestion(lastMsg) || isAnswer) {
       return tutor(args);
     }
     var system = [
@@ -1731,10 +1776,10 @@
     var messages = [{ role: "system", content: system }].concat(history);
     var prevReplies = history.filter(function (m) { return m.role === "assistant"; }).map(function (m) { return m.content; });
     function violatesExplain(text) {
-      var ask = String(lastMsg || "").toLowerCase().replace(/do not ask me a question[^.]*/g, "");
-      return /\bexplain\b|full detail/.test(ask)
-        && !/ask me a question|quiz me|practice question|give me a question/.test(ask)
-        && /please choose a, b, c, or d|\[key:/i.test(text);
+      if (isAskQuestion(lastMsg)) return /\[key:/i.test(text);
+      var t = String(text || "");
+      var choiceLines = (t.match(/^\s*[A-D]\.\s+\S/gm) || []).length;
+      return /please choose a, b, c, or d|\[key:/i.test(t) || choiceLines >= 3;
     }
     function tooSimilar(text) {
       var words = function (t) { return new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(function (w) { return w.length > 3; })); };
@@ -2124,7 +2169,7 @@
     },
     aiTutor: async function (db, args) {
       var a = requireAccount(db, args.token);
-      var reply = await aiReply(args);
+      var reply = String(await aiReply(args) || "").replace(/\s*\[key:[A-D]\]/gi, "");
       log(a, "ai_tutor_asked", args.unitTitle, args.subject);
       scheduleStudentPush(a.email);
       return { reply: reply };
