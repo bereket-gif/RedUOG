@@ -2,6 +2,280 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="reduog-build" content="2026-12-16.1" />
+<script>
+/* Remedial UOG 2019 — auto-update.
+   Students never need to refresh manually: this checks whether a newer
+   version of the site has been uploaded (file fingerprint via HEAD, plus
+   the build token below for tabs opened from an old cache), then reloads
+   itself with a cache-busting URL. Sign-in and progress already persist
+   (localStorage/Firestore); the current screen, scroll position and any
+   typed text are snapshotted and restored after the reload. */
+(function () {
+  "use strict";
+  var BUILD = "2026-12-16.1";
+  if (!/^https?:$/.test(location.protocol)) return;
+  var GUARD_KEY = "reduog-autoupdate-guard";
+  var RESTORE_KEY = "reduog-autoupdate-restore";
+  var TRAIL_KEY = "reduog-autoupdate-trail";
+  var CHECK_EVERY = 60 * 1000;
+  var baseline = null;      // fingerprint of the version this tab loaded
+  var pendingTarget = null; // newer version waiting for a quiet moment
+  var pendingSince = 0;
+  var lastCheck = 0;
+  var lastInteract = Date.now();
+  var checking = false;
+
+  function store(key, val) {
+    try {
+      if (val == null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+  function read(key) {
+    try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch (e) { return null; }
+  }
+  function pageUrl() {
+    var u = new URL(location.href);
+    u.searchParams.delete("_reduog_v");
+    u.searchParams.delete("_reduog_check");
+    u.hash = "";
+    return u;
+  }
+  function fingerprint(res) {
+    var etag = res.headers.get("etag") || "";
+    var modified = res.headers.get("last-modified") || "";
+    var length = res.headers.get("content-length") || "";
+    if (!etag && !modified && !length) return null;
+    return etag + "|" + modified + "|" + length;
+  }
+  function shortHash(text) {
+    var h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  /* ---- remember where the student is (safe navigation clicks only) ---- */
+  var DANGEROUS = /sign out|log out|delete|submit|finish|save|reset|block|unban|unlock|lock back|pay|start timed|begin exam|confirm|yes,|remove/i;
+  function labelOf(el) {
+    var label = (el.getAttribute && (el.getAttribute("aria-label") || "")) || el.innerText || el.textContent || "";
+    return label.replace(/\s+/g, " ").trim().slice(0, 90);
+  }
+  document.addEventListener("click", function (ev) {
+    lastInteract = Date.now();
+    var el = ev.target && ev.target.closest ? ev.target.closest("button, a, [role='button']") : null;
+    if (!el || el.disabled) return;
+    if (el.closest && el.closest("[aria-label='Answer choices']")) return;
+    var label = labelOf(el);
+    if (!label || label.length > 90 || DANGEROUS.test(label)) return;
+    if (/^[A-D][).:]\s/.test(label)) return; // exam/study answer option
+    var trail = read(TRAIL_KEY) || [];
+    if (/^back\b/i.test(label)) trail.pop();
+    else if (trail[trail.length - 1] !== label) trail.push(label);
+    store(TRAIL_KEY, trail.slice(-16));
+  }, true);
+  ["keydown", "touchstart", "wheel"].forEach(function (type) {
+    document.addEventListener(type, function () { lastInteract = Date.now(); }, { passive: true, capture: true });
+  });
+
+  function snapshot() {
+    var root = document.querySelector("[data-generated-space-root]");
+    var inputs = [];
+    document.querySelectorAll("input, textarea").forEach(function (el) {
+      if (!el.value || /password/i.test(el.type || "")) return;
+      inputs.push({ key: el.getAttribute("aria-label") || el.placeholder || el.name || "", value: el.value });
+    });
+    return {
+      at: Date.now(),
+      trail: read(TRAIL_KEY) || [],
+      scrollRoot: root ? root.scrollTop : 0,
+      scrollWin: window.scrollY || 0,
+      inputs: inputs.slice(0, 6)
+    };
+  }
+
+  function toast() {
+    try {
+      var el = document.createElement("div");
+      el.textContent = "New version ready — updating…";
+      el.setAttribute("role", "status");
+      el.style.cssText = "position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom,0px));" +
+        "transform:translateX(-50%);z-index:2147483647;background:#14532D;color:#fff;" +
+        "font:700 14px Nunito,system-ui,sans-serif;padding:10px 18px;border-radius:999px;" +
+        "box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;white-space:nowrap";
+      document.body.appendChild(el);
+    } catch (e) {}
+  }
+
+  function reloadTo(target) {
+    var guard = read(GUARD_KEY) || { count: 0, windowStart: 0, target: "", at: 0 };
+    var now = Date.now();
+    if (now - guard.windowStart > 60 * 60 * 1000) guard = { count: 0, windowStart: now, target: "", at: 0 };
+    if (guard.count >= 4) return;                       // never loop
+    if (guard.target === target && now - guard.at < 5 * 60 * 1000) return;
+    guard.count += 1; guard.target = target; guard.at = now;
+    store(GUARD_KEY, guard);
+    store(RESTORE_KEY, snapshot());
+    toast();
+    var u = pageUrl();
+    u.searchParams.set("_reduog_v", target);
+    u.hash = location.hash;
+    setTimeout(function () { location.replace(u.toString()); }, document.hidden ? 0 : 900);
+  }
+
+  function typingNow() {
+    var el = document.activeElement;
+    return !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable));
+  }
+  function maybeReload(target) {
+    pendingTarget = target;
+    if (!pendingSince) pendingSince = Date.now();
+    var quiet = document.hidden || (!typingNow() && Date.now() - lastInteract > 10000);
+    var waitedTooLong = Date.now() - pendingSince > 10 * 60 * 1000;
+    if (quiet || waitedTooLong) { pendingTarget = null; pendingSince = 0; reloadTo(target); }
+    else setTimeout(function () { if (pendingTarget) maybeReload(pendingTarget); }, 15000);
+  }
+
+  /* Read only the head of the page to compare build tokens (cheap even
+     though the full page is large): stream and stop once found. */
+  function fetchBuildToken(url) {
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var opts = { cache: "no-store", credentials: "same-origin", headers: { "Cache-Control": "no-cache" } };
+    if (ctrl) opts.signal = ctrl.signal;
+    return fetch(url, opts).then(function (res) {
+      if (!res.ok) return null;
+      if (!res.body || !res.body.getReader) {
+        return res.text().then(function (t) {
+          var m = t.slice(0, 65536).match(/name="reduog-build" content="([^"]+)"/);
+          return m ? m[1] : null;
+        });
+      }
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var text = "";
+      function step() {
+        return reader.read().then(function (part) {
+          if (part.value) text += decoder.decode(part.value, { stream: true });
+          var m = text.match(/name="reduog-build" content="([^"]+)"/);
+          if (m || part.done || text.length > 131072) {
+            try { if (ctrl) ctrl.abort(); } catch (e) {}
+            return m ? m[1] : null;
+          }
+          return step();
+        });
+      }
+      return step();
+    }).catch(function () { return null; });
+  }
+
+  function check(force) {
+    var now = Date.now();
+    if (checking || (!force && now - lastCheck < 15000)) return;
+    checking = true; lastCheck = now;
+    var u = pageUrl();
+    u.searchParams.set("_reduog_check", String(now));
+    var url = u.toString();
+    fetch(url, { method: "HEAD", cache: "no-store", credentials: "same-origin", headers: { "Cache-Control": "no-cache" } })
+      .then(function (res) {
+        var fp = res.ok ? fingerprint(res) : null;
+        if (fp && !baseline) baseline = fp;
+        if (fp && baseline && fp !== baseline) {
+          // Confirm once so a flapping CDN header cannot cause a reload.
+          return new Promise(function (resolve) { setTimeout(resolve, 3000); }).then(function () {
+            var u2 = pageUrl(); u2.searchParams.set("_reduog_check", String(Date.now()));
+            return fetch(u2.toString(), { method: "HEAD", cache: "no-store", credentials: "same-origin" })
+              .then(function (res2) {
+                var fp2 = res2.ok ? fingerprint(res2) : null;
+                if (fp2 && fp2 !== baseline) maybeReload(shortHash(fp2));
+              }).catch(function () {});
+          });
+        }
+        // Fingerprint unchanged (or unavailable): token check catches a
+        // tab that was opened from an old cached copy after an upload.
+        return fetchBuildToken(url).then(function (token) {
+          if (token && token !== BUILD) maybeReload(token);
+        });
+      })
+      .catch(function () {
+        return fetchBuildToken(url).then(function (token) {
+          if (token && token !== BUILD) maybeReload(token);
+        });
+      })
+      .then(function () { checking = false; }, function () { checking = false; });
+  }
+
+  /* ---- restore screen / scroll / typed text after an auto-reload ---- */
+  function findByLabel(label) {
+    var els = document.querySelectorAll("button, a, [role='button']");
+    for (var i = 0; i < els.length; i++) {
+      if (!els[i].disabled && labelOf(els[i]) === label) return els[i];
+    }
+    return null;
+  }
+  function restore() {
+    var snap = read(RESTORE_KEY);
+    store(RESTORE_KEY, null);
+    if (!snap || Date.now() - snap.at > 3 * 60 * 1000) return;
+    var cancelled = false;
+    ["pointerdown", "keydown", "touchstart", "wheel"].forEach(function (type) {
+      document.addEventListener(type, function () { cancelled = true; }, { passive: true, capture: true, once: true });
+    });
+    var trail = (snap.trail || []).filter(function (l) { return l && !DANGEROUS.test(l); });
+    var deadline = Date.now() + 25000;
+    function restoreScrollAndInputs() {
+      var root = document.querySelector("[data-generated-space-root]");
+      if (root && snap.scrollRoot) root.scrollTop = snap.scrollRoot;
+      if (snap.scrollWin) window.scrollTo(0, snap.scrollWin);
+      (snap.inputs || []).forEach(function (item) {
+        if (!item.key) return;
+        document.querySelectorAll("input, textarea").forEach(function (el) {
+          var key = el.getAttribute("aria-label") || el.placeholder || el.name || "";
+          if (key === item.key && !el.value) {
+            var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            var setter = Object.getOwnPropertyDescriptor(proto, "value");
+            if (setter && setter.set) setter.set.call(el, item.value); else el.value = item.value;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        });
+      });
+    }
+    function step(i) {
+      if (cancelled || i >= trail.length || Date.now() > deadline) {
+        if (!cancelled) { restoreScrollAndInputs(); setTimeout(restoreScrollAndInputs, 800); }
+        return;
+      }
+      var label = trail[i];
+      var waited = 0;
+      (function poll() {
+        if (cancelled) return;
+        var el = findByLabel(label);
+        if (el) { el.click(); setTimeout(function () { step(i + 1); }, 550); }
+        else if (waited < 3000 && Date.now() < deadline) { waited += 300; setTimeout(poll, 300); }
+        else step(i + 1); // screen changed in new version: skip, keep going
+      })();
+    }
+    setTimeout(function () { step(0); }, 1200);
+  }
+
+  /* Clean our cache-bust parameter out of the address bar. */
+  try {
+    if (location.search.indexOf("_reduog_v=") !== -1) {
+      var clean = pageUrl(); clean.hash = location.hash;
+      history.replaceState(history.state, "", clean.toString());
+    }
+  } catch (e) {}
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restore);
+  else restore();
+
+  setTimeout(function () { check(true); }, 6000);
+  setInterval(function () { check(false); }, CHECK_EVERY);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) check(false); });
+  window.addEventListener("focus", function () { check(false); });
+  window.addEventListener("online", function () { check(true); });
+  window.addEventListener("pageshow", function (ev) { if (ev.persisted) check(true); });
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content" />
 <meta name="color-scheme" content="light" />
 <meta name="description" content="Remedial UOG 2019 — University of Gondar remedial study: library, schedule, lessons, exams and Buro AI tutor." />
