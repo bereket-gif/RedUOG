@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.22" />
+<meta name="reduog-build" content="2026-12-16.23" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -79,6 +79,14 @@
         return;
       }
       return nativeRemove.call(this, key);
+    };
+    /* The newest shared (last-used) copy of a per-window key, so a
+       window whose own Firebase session expired or was revoked can
+       adopt the fresh session another window signed in with —
+       admin panel and student windows stay in step, never stuck on
+       a stale session. */
+    window.__reduogSharedSessionGet = function (key) {
+      return isTabKey(key) ? sharedValue(key) : null;
     };
   } catch (e) {}
 })();
@@ -231,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.22";
+  var BUILD = "2026-12-16.23";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1273,7 +1281,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   var overrideGeneration = 0;
   // Last known admin-cloud state, for the admin banner + diagnostics.
   var cloudStatus = { adminAuth: null, adminAuthError: "", registryReadable: null,
-    usersReadable: null, studentsFromCloud: 0, lastAdminPullAt: 0 };
+    usersReadable: null, ownDocReadable: null, liveReadable: null, lastError: "",
+    failSince: 0, studentsFromCloud: 0, lastAdminPullAt: 0 };
   try { window.__reduogCloud = cloudStatus; } catch (e) {}
   // Refresh the visible screen in place (same tab/view) once background
   // data arrives — cloud merge or study/mock parts. Local data is shown
@@ -1439,13 +1448,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     refreshUi();
   }
   async function adminCloudAfterLogin(password) {
-    var fb = await withTimeout(fbEnsure(ADMIN_EMAIL, String(password), true, true), 9000);
-    cloudStatus.adminAuth = !!fb;
+    // Background only (panel already open): never abandon a slow
+    // Firebase sign-in/pull on a timeout race — that left this
+    // window marked "not connected" while the session actually
+    // landed seconds later, with no retry until a manual refresh.
+    // A fresh sign-in also restarts the banner's grace period, so an
+    // old failure can never flash an error over the new session.
+    cloudStatus.failSince = 0;
+    var fb = await fbEnsure(ADMIN_EMAIL, String(password), true, true)
+      .catch(function () { return null; });
     cloudStatus.adminAuthError = fb ? "" : (fbEnsure.lastError || "");
-    if (fb) {
-      await withTimeout(ensureAdminSync(load(), true), 45000);
-      scheduleAdminPush();
-    }
+    // Pull either way: if this window's Firebase sign-in failed, the
+    // pull adopts a fresh admin session another window of the same
+    // browser stored, and its retry loop keeps reconnecting by itself
+    // instead of leaving this window marked "not connected".
+    await ensureAdminSync(load(), true).catch(function () {});
+    if (fb || adminCloudConnected()) scheduleAdminPush();
     updateAdminCloudBanner();
     refreshUi();
   }
@@ -1516,13 +1534,28 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: sess.refreshToken })
       });
       var data = await res.json().catch(function () { return {}; });
-      if (!res.ok || !data.id_token) return sess;
+      if (!res.ok || !data.id_token) {
+        // Refresh refused (revoked/expired/deleted account): a token
+        // that is still valid keeps working, an expired one must not
+        // be handed out as if connected — every cloud read then
+        // fails silently and the panel looks device-only forever.
+        // Clear this window's dead copy (the shared copy is cleared
+        // only when it is the same session) so fbSessionFor can
+        // adopt a fresh session another window stored.
+        if (sess.expiresAt && sess.expiresAt - Date.now() > 60 * 1000) return sess;
+        fbStoreSession(admin, null);
+        return null;
+      }
       var next = { uid: data.user_id || sess.uid, email: sess.email, idToken: data.id_token,
         refreshToken: data.refresh_token || sess.refreshToken,
         expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000 };
       fbStoreSession(admin, next);
       return next;
-    } catch (e) { return sess; }
+    } catch (e) {
+      // Offline: keep the stored session for the next attempt, but
+      // do not pretend an expired token is connected.
+      return sess.expiresAt && sess.expiresAt - Date.now() > 60 * 1000 ? sess : null;
+    }
   }
   async function fbAuthCall(endpoint, email, password) {
     var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:" + endpoint + "?key=" + encodeURIComponent(FB_API_KEY), {
@@ -1556,10 +1589,33 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
   }
   async function fbSessionFor(email, admin) {
+    var want = String(email || "").toLowerCase();
+    function usable(x) {
+      return !!(x && x.uid && x.idToken &&
+        (!want || String(x.email || "").toLowerCase() === want));
+    }
     var sess = fbReadSession(admin);
-    if (!sess || !sess.uid || !sess.idToken) return null;
-    if (email && String(sess.email || "").toLowerCase() !== String(email).toLowerCase()) return null;
-    return fbRefresh(admin, sess);
+    if (usable(sess)) {
+      var refreshed = await fbRefresh(admin, sess);
+      if (refreshed) return refreshed;
+    }
+    // This window's copy is missing, for another account, expired or
+    // revoked. Adopt the newest shared copy another window of the
+    // same browser stored (same account only — a student window can
+    // never adopt another student's session, and the admin window
+    // adopts only admin@gmail.com), so every window reconnects by
+    // itself instead of staying on a dead session.
+    try {
+      var raw = window.__reduogSharedSessionGet &&
+        window.__reduogSharedSessionGet(admin ? ADMIN_FB_KEY : FB_SESSION_KEY);
+      var shared = raw ? JSON.parse(raw) : null;
+      if (usable(shared) && (!sess || shared.uid !== sess.uid ||
+          shared.refreshToken !== sess.refreshToken)) {
+        fbStoreSession(admin, shared);
+        return fbRefresh(admin, shared);
+      }
+    } catch (e) {}
+    return null;
   }
   async function fbUpdatePassword(sess, newPassword) {
     var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:update?key=" + encodeURIComponent(FB_API_KEY), {
@@ -1639,12 +1695,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var res = await timedFetch(url, { method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
         body: JSON.stringify(body) });
+      fsQueryChanged.lastStatus = res.status;
       if (!res.ok) return null;
       var rows = await res.json().catch(function () { return []; });
       if (!Array.isArray(rows)) return null;
       return rows.filter(function (r) { return r && r.document; })
         .map(function (r) { return parseFsDoc(r.document); });
-    } catch (e) { return null; }
+    } catch (e) { fsQueryChanged.lastStatus = 0; return null; }
   }
   async function fsPatch(path, sess, obj, updatedAt, keepalive, retried) {
     var text = JSON.stringify(obj);
@@ -1673,23 +1730,39 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // panel is not capped at the first page of students).
   // Returns null when the rules deny the list, [] when it is empty.
   async function fsList(path, sess) {
-    var ids = [], pageToken = "";
-    try {
-      for (var page = 0; page < 50; page++) {
-        var url = fsUrl(path) + "?pageSize=300" +
-          (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
-        var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
-        if (!res.ok) return page === 0 ? null : ids;
-        var data = await res.json().catch(function () { return {}; });
-        (data.documents || []).forEach(function (d) {
-          var id = String(d.name || "").split("/").pop();
-          if (id) ids.push(decodeURIComponent(id));
-        });
-        pageToken = data.nextPageToken || "";
-        if (!pageToken) break;
+    // One transient failure (slow phone network, 5xx) must not mark
+    // the whole admin cloud "not connected": retry once, and record
+    // whether the final failure was a refusal (401/403) or the
+    // connection, so the banner can say which — honestly.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var ids = [], pageToken = "";
+      try {
+        for (var page = 0; page < 50; page++) {
+          var url = fsUrl(path) + "?pageSize=300" +
+            (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+          var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
+          fsList.lastStatus = res.status;
+          if (!res.ok) {
+            if (page > 0) return ids;
+            if ((res.status === 401 || res.status === 403) || attempt === 1) return null;
+            break; // transient: retry the whole list once
+          }
+          var data = await res.json().catch(function () { return {}; });
+          (data.documents || []).forEach(function (d) {
+            var id = String(d.name || "").split("/").pop();
+            if (id) ids.push(decodeURIComponent(id));
+          });
+          pageToken = data.nextPageToken || "";
+          if (!pageToken) return ids;
+        }
+        if (ids.length) return ids;
+      } catch (e) {
+        fsList.lastStatus = 0;
+        if (ids.length) return ids;
+        if (attempt === 1) return null;
       }
-      return ids;
-    } catch (e) { return ids.length ? ids : null; }
+    }
+    return null;
   }
   async function mapBatch(items, size, fn) {
     var out = new Array(items.length);
@@ -2964,7 +3037,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     adminLiveState.tick++;
     try {
       var sess = await fbSessionFor(ADMIN_EMAIL, true);
-      if (!sess) return;
+      if (!sess) {
+        // Another window may already be connected (shared status):
+        // never show this window an error for a connection that is
+        // working in the same browser.
+        if (!adoptSharedAdminCloudStatus()) {
+          cloudStatus.adminAuth = false;
+          noteAdminCloudResult();
+        }
+        updateAdminCloudBanner();
+        return;
+      }
       var wantPresence = force || adminLiveState.tick % 5 === 0;
       var wantAdminDoc = force || adminLiveState.tick % 2 === 0;
       var results = await Promise.all([
@@ -2976,9 +3059,31 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           : Promise.resolve(null),
         wantAdminDoc
           ? fsGetUpdatedAt("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess)
-          : Promise.resolve(null)
+          : Promise.resolve(undefined)
       ]);
       var registryDocs = results[0], presenceDocs = results[1], adminDocAt = results[2];
+      // A successful live read proves the cloud connection in this
+      // window: clear any earlier "not connected" state at once, so
+      // the warning never outlives the connection it reported. The
+      // admin-doc check counts even when its timestamp is 0 (request
+      // succeeded, document simply has no timestamp yet).
+      if (registryDocs || presenceDocs ||
+          (adminDocAt !== null && adminDocAt !== undefined)) {
+        cloudStatus.adminAuth = true;
+        if (registryDocs) cloudStatus.registryReadable = true;
+        if (registryDocs || presenceDocs) cloudStatus.liveReadable = true;
+        if (adminDocAt !== null && adminDocAt !== undefined) {
+          cloudStatus.ownDocReadable = true;
+        }
+        cloudStatus.lastError = "";
+        cloudStatus.lastAdminPullAt = Date.now();
+        noteAdminCloudResult();
+        updateAdminCloudBanner();
+      } else if (fsQueryChanged.lastStatus === 401 ||
+          fsQueryChanged.lastStatus === 403) {
+        cloudStatus.lastError = "denied";
+        noteAdminCloudResult();
+      }
       var db = load();
       var snapshotRaw = lsGet(DB_KEY);
       var changed = false;
@@ -3074,9 +3179,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // records the denial for the admin banner — data is never cleared.
   async function adminPull(db) {
     var sess = await fbSessionFor(ADMIN_EMAIL, true);
-    if (!sess) { cloudStatus.adminAuth = false; updateAdminCloudBanner(); return false; }
+    if (!sess) {
+      if (!adoptSharedAdminCloudStatus()) {
+        cloudStatus.adminAuth = false;
+        noteAdminCloudResult();
+      }
+      updateAdminCloudBanner();
+      return false;
+    }
     cloudStatus.adminAuth = true;
     var doc = await fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess);
+    // A network failure proves nothing about access: keep the last
+    // known state instead of flashing a false "not connected" error.
+    if (!doc.offline) cloudStatus.ownDocReadable = !doc.denied;
     if (doc.updatedAt) adminSync.adminDocUpdatedAt = doc.updatedAt;
     var state = doc.data || {};
     var registry = clone(state.registry || {});
@@ -3127,7 +3242,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }));
     }
     var registryIds = await fsList("reduogRegistry", sess);
-    cloudStatus.registryReadable = registryIds !== null;
+    var registryListStatus = fsList.lastStatus;
+    // Only a refusal (401/403) marks the list unreadable; a transient
+    // connection failure keeps the last known good state, so the
+    // panel never shows an error while the cloud is actually working.
+    cloudStatus.registryReadable = registryIds !== null ? true
+      : (registryListStatus === 401 || registryListStatus === 403)
+        ? false : cloudStatus.registryReadable === true;
     if (registryIds) {
       var regDocs = await mapBatch(registryIds, 10, function (id) {
         return fsGet("reduogRegistry/" + encodeURIComponent(id), sess);
@@ -3137,7 +3258,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       });
     }
     var userIds = await fsList("users", sess);
-    cloudStatus.usersReadable = userIds !== null;
+    cloudStatus.usersReadable = userIds !== null ? true
+      : (fsList.lastStatus === 401 || fsList.lastStatus === 403)
+        ? false : cloudStatus.usersReadable === true;
+    cloudStatus.lastError = (cloudStatus.registryReadable || cloudStatus.usersReadable)
+      ? "" : (registryListStatus === 401 || registryListStatus === 403 ||
+          fsList.lastStatus === 401 || fsList.lastStatus === 403)
+        ? "denied" : "network";
     if (userIds) {
       var studentIds = userIds.filter(function (id) { return id !== sess.uid; });
       var userDocs = await mapBatch(studentIds, 10, async function (id) {
@@ -3166,9 +3293,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     cloudStatus.studentsFromCloud = Object.keys(registry).length;
     cloudStatus.lastAdminPullAt = Date.now();
-    // Nothing readable at all: keep local data exactly as it is and do
-    // not let a later push overwrite the cloud registry.
-    if (doc.denied && !cloudStatus.registryReadable && !cloudStatus.usersReadable) {
+    // Nothing readable at all in THIS pull: keep local data exactly
+    // as it is and do not let a later push overwrite the cloud
+    // registry. (Judged by the actual results, not the last-known
+    // banner state above, which survives transient failures.)
+    if (doc.denied && !registryIds && !userIds) {
+      noteAdminCloudResult();
       updateAdminCloudBanner();
       return false;
     }
@@ -3225,6 +3355,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     saveMerged(db, snapshotRaw);
     adminSync.pulledAt = Date.now();
     adminSync.pullOk = true;
+    noteAdminCloudResult();
+    publishAdminCloudStatus(true);
     updateAdminCloudBanner();
     return true;
   }
@@ -3346,6 +3478,70 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     clearTimeout(pushTimers.__admin);
     pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); }, 300);
   }
+  // Connected means the admin cloud is actually working in this
+  // browser: a live session plus ANY successful admin cloud read —
+  // the student lists, the admin's own saved registry, or the live
+  // student check. While that is true there is no error to show,
+  // even if one particular list check is refused; the full pull
+  // below keeps retrying that list silently in the background.
+  function adminListReadable() {
+    return cloudStatus.registryReadable === true ||
+      cloudStatus.usersReadable === true;
+  }
+  function adminCloudConnected() {
+    return cloudStatus.adminAuth === true &&
+      (adminListReadable() || cloudStatus.ownDocReadable === true ||
+        cloudStatus.liveReadable === true);
+  }
+  // Share the connected state with every other window of the same
+  // browser, so an admin window that opened before the connection
+  // landed never keeps showing a stale "not connected" error while
+  // its sibling window is already synced second-to-second.
+  var ADMIN_CLOUD_STATUS_KEY = "reduog-admin-cloud-status-v1";
+  var adminCloudStatusPublishedAt = 0;
+  function publishAdminCloudStatus(force) {
+    try {
+      if (!adminCloudConnected()) return;
+      var now = Date.now();
+      if (!force && now - adminCloudStatusPublishedAt < 30000) return;
+      adminCloudStatusPublishedAt = now;
+      lsSet(ADMIN_CLOUD_STATUS_KEY, JSON.stringify({ at: now, adminAuth: true,
+        registryReadable: cloudStatus.registryReadable,
+        usersReadable: cloudStatus.usersReadable,
+        ownDocReadable: cloudStatus.ownDocReadable,
+        liveReadable: cloudStatus.liveReadable,
+        studentsFromCloud: cloudStatus.studentsFromCloud || 0 }));
+    } catch (e) {}
+  }
+  function adoptSharedAdminCloudStatus() {
+    try {
+      var shared = lsJSON(ADMIN_CLOUD_STATUS_KEY, null);
+      if (!shared || !shared.at || Date.now() - shared.at > 120000) return false;
+      if (!(shared.registryReadable || shared.usersReadable ||
+          shared.ownDocReadable || shared.liveReadable)) return false;
+      cloudStatus.adminAuth = true;
+      if (shared.registryReadable) cloudStatus.registryReadable = true;
+      if (shared.usersReadable) cloudStatus.usersReadable = true;
+      if (shared.ownDocReadable) cloudStatus.ownDocReadable = true;
+      if (shared.liveReadable) cloudStatus.liveReadable = true;
+      cloudStatus.studentsFromCloud = Math.max(
+        cloudStatus.studentsFromCloud || 0, shared.studentsFromCloud || 0);
+      cloudStatus.failSince = 0;
+      cloudStatus.lastError = "";
+      return true;
+    } catch (e) { return false; }
+  }
+  // Record each connection result: success clears the failure clock
+  // and shares the good state; failure starts the clock the banner
+  // waits on, so a slow first connection never flashes an error.
+  function noteAdminCloudResult() {
+    if (adminCloudConnected()) {
+      cloudStatus.failSince = 0;
+      publishAdminCloudStatus(false);
+    } else if (!cloudStatus.failSince) {
+      cloudStatus.failSince = Date.now();
+    }
+  }
   async function ensureAdminSync(db, force) {
     if (adminSync.pulling) return adminSync.pulling;
     if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 15 * 1000) return null;
@@ -3353,6 +3549,31 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       try {
         var ok = await adminPull(db);
         if (ok) { scheduleAdminPush(); refreshUi(); }
+        // Student list not readable yet (slow network, stale session
+        // in this window, list refused): retry by itself with backoff
+        // while the admin panel is open — never wait for a manual
+        // refresh or the 3-minute safety net, and stop the moment the
+        // list reads. Even a missing/expired session retries: another
+        // window may store a fresh one, or the connection may return.
+        // The retry is silent while the cloud otherwise works; the
+        // banner appears only if nothing connects for a while.
+        noteAdminCloudResult();
+        if (adminListReadable()) {
+          adminSync.retryDelay = 0;
+          clearTimeout(adminSync.retryTimer);
+        } else if (currentSessionEmail() === ADMIN_EMAIL) {
+          adminSync.retryDelay = Math.min(
+            adminSync.retryDelay ? adminSync.retryDelay * 2 : 10000, 60000);
+          clearTimeout(adminSync.retryTimer);
+          adminSync.retryTimer = setTimeout(function () {
+            if (currentSessionEmail() === ADMIN_EMAIL &&
+                document.visibilityState !== "hidden") {
+              ensureAdminSync(load(), true).catch(function () {});
+              checkAdminLive(true).catch(function () {});
+            }
+          }, adminSync.retryDelay);
+        }
+        updateAdminCloudBanner();
         return ok;
       } catch (e) { return false; }
       finally { adminSync.pulling = null; }
@@ -3365,6 +3586,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // exists with a different password). It disappears by itself once
   // the admin can read every signed-up account from Firestore.
   var adminBannerDismissed = false;
+  var adminBannerTimer = null;
   function updateAdminCloudBanner() {
     try {
       if (typeof document === "undefined" || !document.body) return;
@@ -3373,18 +3595,50 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var token = lsGet("study-app-token");
       var sess = token && db.sessions[token];
       var isAdmin = !!(sess && sess.email === ADMIN_EMAIL);
-      var cloudOk = cloudStatus.adminAuth === true &&
-        (cloudStatus.registryReadable === true || cloudStatus.usersReadable === true);
-      if (!isAdmin || cloudOk || adminBannerDismissed ||
-          (cloudStatus.adminAuth === null && cloudStatus.registryReadable === null)) {
+      // A sibling window's fresh connection counts for this window
+      // too — same browser, same synced panel, no stale error.
+      if (isAdmin && !adminCloudConnected()) adoptSharedAdminCloudStatus();
+      // Connected = the admin cloud is working (any successful admin
+      // read). The warning exists only while nothing has connected
+      // for a sustained stretch — a slow first connection, a brief
+      // network drop or a refused list check while the saved
+      // students are showing never flashes an error — and it
+      // disappears by itself the moment any read succeeds.
+      var cloudOk = adminCloudConnected();
+      var unknown = cloudStatus.adminAuth === null &&
+        cloudStatus.registryReadable === null &&
+        cloudStatus.ownDocReadable === null;
+      if (!isAdmin || cloudOk || adminBannerDismissed || unknown) {
         if (existing) existing.remove();
         return;
       }
-      var text = cloudStatus.adminAuth === false
-        ? "Admin cloud is not connected, so this panel shows accounts saved on this device only. " +
-          "Check the admin account sign-in — no student data has been deleted."
-        : "This panel shows accounts saved on this device only. Cloud access for " +
-          "admin@gmail.com is not connected yet, so students from other phones are not shown here. No data has been deleted.";
+      if (!cloudStatus.failSince) cloudStatus.failSince = Date.now();
+      var failingFor = Date.now() - cloudStatus.failSince;
+      if (failingFor < 25000) {
+        if (existing) existing.remove();
+        if (!adminBannerTimer) {
+          adminBannerTimer = setTimeout(function () {
+            adminBannerTimer = null;
+            updateAdminCloudBanner();
+          }, 25000 - failingFor + 500);
+        }
+        return;
+      }
+      var text;
+      if (cloudStatus.adminAuth === false) {
+        text = "Admin cloud is not connected in this window yet, so this panel " +
+          "may show only accounts saved on this device. Tap Retry — if it stays, " +
+          "sign out and sign in as admin again. No student data has been deleted.";
+      } else if (cloudStatus.lastError === "network") {
+        text = "Could not reach admin cloud just now (connection), so this panel " +
+          "shows accounts saved on this device. Retrying automatically — or tap " +
+          "Retry. No data has been deleted.";
+      } else {
+        text = "This panel shows accounts saved on this device only. Cloud access " +
+          "for admin@gmail.com was refused in this window, so students from other " +
+          "phones are not shown here. Tap Retry — if it stays, sign out and sign " +
+          "in as admin again. No data has been deleted.";
+      }
       if (!existing) {
         existing = document.createElement("div");
         existing.id = "reduog-admin-cloud-banner";
@@ -3395,6 +3649,25 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           "box-shadow:0 8px 24px rgba(0,0,0,.35)";
         var span = document.createElement("span");
         span.style.flex = "1";
+        var retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.style.cssText = "background:#0E5A41;color:#fff;border:0;border-radius:10px;" +
+          "padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer";
+        retry.onclick = function () {
+          retry.disabled = true;
+          retry.textContent = "Retrying…";
+          adminSync.retryDelay = 0;
+          Promise.all([
+            ensureAdminSync(load(), true).catch(function () {}),
+            checkAdminLive(true).catch(function () {})
+          ]).then(function () {
+            retry.disabled = false;
+            retry.textContent = "Retry";
+            updateAdminCloudBanner();
+            refreshUi();
+          });
+        };
         var btn = document.createElement("button");
         btn.type = "button";
         btn.textContent = "Dismiss";
@@ -3402,12 +3675,25 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           "padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer";
         btn.onclick = function () { adminBannerDismissed = true; updateAdminCloudBanner(); };
         existing.appendChild(span);
+        existing.appendChild(retry);
         existing.appendChild(btn);
         document.body.appendChild(existing);
       }
       existing.firstChild.textContent = text;
     } catch (e) {}
   }
+  // Another window connected: adopt its state and clear any warning
+  // here at once, without waiting for this window's next check.
+  try {
+    window.addEventListener("storage", function (ev) {
+      try {
+        if (ev.key === ADMIN_CLOUD_STATUS_KEY &&
+            adoptSharedAdminCloudStatus()) {
+          updateAdminCloudBanner();
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
 
   // Watch the app's own localStorage writes (chats, notes, mock exam) so
   // every change syncs, with tombstones so deletions stay deleted.
