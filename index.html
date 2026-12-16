@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.18" />
+<meta name="reduog-build" content="2026-12-16.19" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
@@ -151,7 +151,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.18";
+  var BUILD = "2026-12-16.19";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -2403,6 +2403,53 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     } catch (e) {}
   }
 
+  // Live unlock/lock check: while a student is signed in and online,
+  // re-read ONLY their own admin override every few seconds, so an
+  // admin Unlock all / Lock back lands on the open screen by itself —
+  // no reload, sign-out or waiting for the next full sync (which is
+  // throttled to 5 minutes). Nothing else is touched: stream, subjects,
+  // progress and every other field stay exactly as they are, and a
+  // stale override older than the last applied one can never re-unlock
+  // a student the admin already locked back.
+  var unlockLiveState = { checking: false, lastAt: 0 };
+  async function checkUnlockLive(email) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL || unlockLiveState.checking) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (Date.now() - unlockLiveState.lastAt < 8000) return;
+    unlockLiveState.checking = true;
+    unlockLiveState.lastAt = Date.now();
+    try {
+      if (!validStudentSession(email)) return;
+      var sess = await fbSessionFor(email, false);
+      if (!sess) return;
+      var doc = await fsGet("reduogAdmin/overrides/" + encodeURIComponent(email), sess);
+      var ov = doc.data && doc.data.override;
+      if (!ov || typeof ov.unlockAll !== "boolean") return;
+      var db = load();
+      var snapshotRaw = lsGet(DB_KEY);
+      var a = find(db, email);
+      if (!a || a.role === "admin") return;
+      if ((ov.unlockAllAt || 0) < (a.unlockAllAt || 0)) return;
+      var changed = !!a.unlockAll !== ov.unlockAll;
+      var stampNewer = (ov.unlockAllAt || 0) > (a.unlockAllAt || 0);
+      if (!changed && !stampNewer) return;
+      a.unlockAll = ov.unlockAll;
+      a.unlockAllAt = Math.max(a.unlockAllAt || 0, ov.unlockAllAt || 0);
+      if (changed) a.syncUpdatedAt = Date.now();
+      saveMerged(db, snapshotRaw);
+      if (changed) {
+        try { window.__reduogUnlockAll = ov.unlockAll; } catch (e) {}
+        refreshUi();
+        // Mirror the new lock state to the student's own cloud copy
+        // so the admin list and their other devices agree at once.
+        scheduleStudentPush(email);
+      }
+    } catch (e) {
+    } finally { unlockLiveState.checking = false; }
+  }
+
   // Pull EVERY signed-up account into the admin view: the admin's own
   // saved registry, every student's reduogRegistry mirror, and every
   // users/{uid}/sync/account document. Sources are merged (newer wins,
@@ -2604,9 +2651,27 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     ]);
     var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(",") +
       announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
-    if (!keepalive && adminSync.pushedHash === hash) return true;
+    var overridesHash = hashStr(JSON.stringify(adminOverrides(db)));
+    // Skip only when BOTH the admin state and the student-readable
+    // override docs are known pushed — a failed override write (e.g.
+    // Lock back) must retry, never be hidden by the state hash.
+    if (!keepalive && adminSync.pushedHash === hash &&
+        adminSync.overridesPushedHash === overridesHash) return true;
     var ok = await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/admin",
       sess, state, Date.now(), keepalive);
+    // Student-readable override docs FIRST, before library files and
+    // announcements: unlock/lock (and block/reset/edit) is the one
+    // thing the student's phone reads live, so it must land even if
+    // the admin signs out or closes the app right after tapping it.
+    // Only their own override — the registry stays admin-only.
+    var overridesOk = true;
+    var overrideEmails = Object.keys(adminOverrides(db));
+    for (var o = 0; o < overrideEmails.length; o++) {
+      var ovOk = await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
+        { override: adminOverrides(db)[overrideEmails[o]] }, Date.now(), keepalive).catch(function () { return false; });
+      if (!ovOk) overridesOk = false;
+    }
+    if (overridesOk) adminSync.overridesPushedHash = overridesHash;
     // Library file contents, one document per file (data URLs can be large).
     for (var i = 0; i < db.files.length; i++) {
       var f = db.files[i];
@@ -2627,12 +2692,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       });
       if (changed) save(db);
     }
-    var overrideEmails = Object.keys(adminOverrides(db));
-    for (var o = 0; o < overrideEmails.length; o++) {
-      await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
-        { override: adminOverrides(db)[overrideEmails[o]] }, Date.now()).catch(function () {});
-    }
-    if (!ok) {
+    if (!ok || !overridesOk) {
       adminSync.retries = (adminSync.retries || 0) + 1;
       if (adminSync.retries <= 6) {
         clearTimeout(pushTimers.__admin);
@@ -2810,6 +2870,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           syncStudentNow(sess.email, false);
           presenceHeartbeat(sess.email, true).catch(function () {});
           checkAnnouncements(sess.email, true).catch(function () {});
+          checkUnlockLive(sess.email).catch(function () {});
         }
       }
     });
@@ -2826,6 +2887,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         syncStudentNow(email, true);
         presenceHeartbeat(email, true).catch(function () {});
         checkAnnouncements(email, true).catch(function () {});
+        checkUnlockLive(email).catch(function () {});
       }
     });
     // Safety net: while work is queued and we are online, retry sync
@@ -2839,10 +2901,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           if (document.visibilityState !== "hidden") {
             presenceHeartbeat(email, true).catch(function () {});
             checkAnnouncements(email, false).catch(function () {});
+            checkUnlockLive(email).catch(function () {});
           }
         }
       } catch (e) {}
     }, 30000);
+    // Live unlock/lock: one tiny own-override read every 10 seconds
+    // while the app is open and visible, so Lock back / Unlock all
+    // shows on the student's screen without any reload.
+    setInterval(function () {
+      try {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        if (document.visibilityState === "hidden") return;
+        var email = currentSessionEmail();
+        if (email && email !== ADMIN_EMAIL) checkUnlockLive(email).catch(function () {});
+      } catch (e) {}
+    }, 10000);
   } catch (e) {}
 
 
@@ -4354,7 +4428,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           backgroundIdle(function () {
             if (syncEmail === ADMIN_EMAIL) return ensureAdminSync(load(), false);
             // Launch/reopen: silent background pull + push of any
-            // queued offline work. No sync UI, ever.
+            // queued offline work. No sync UI, ever. The live
+            // unlock/lock check runs too, unthrottled by full sync.
+            checkUnlockLive(syncEmail).catch(function () {});
             return syncStudentNow(syncEmail, false);
           });
         }
