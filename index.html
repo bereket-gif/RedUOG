@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.19" />
+<meta name="reduog-build" content="2026-12-16.20" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
@@ -151,7 +151,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.19";
+  var BUILD = "2026-12-16.20";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1149,6 +1149,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   var syncState = {};      // email -> {pulling:Promise, pulledAt:ms, pushedHash:""}
   var pushTimers = {};
   var adminSync = { pulledAt: 0, pulling: null, pushedHash: "" };
+  var overrideGeneration = 0;
   // Last known admin-cloud state, for the admin banner + diagnostics.
   var cloudStatus = { adminAuth: null, adminAuthError: "", registryReadable: null,
     usersReadable: null, studentsFromCloud: 0, lastAdminPullAt: 0 };
@@ -1165,6 +1166,21 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     };
   } catch (e) {}
   function refreshUi() {
+    // Invalidate the query cache DIRECTLY: core replaces
+    // window.__reduogRefreshData with a re-render-only counter (for
+    // study/mock parts landing), so calling that alone re-renders the
+    // OLD cached state — a live Unlock all / Lock back updated the
+    // saved account but the open screen kept showing the opposite
+    // lock state until a reload. Refetching getState/admin lists from
+    // the on-device copy makes the screen match the saved state at
+    // once: locked is locked, unlocked is unlocked, never mixed.
+    try {
+      var qc = window.__reduogQueryClient;
+      if (qc && qc.invalidateQueries) {
+        var r = qc.invalidateQueries();
+        if (r && r.catch) r.catch(function () {});
+      }
+    } catch (e) {}
     try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
   }
   // Run cloud work after the current action has saved + returned, so
@@ -1962,11 +1978,36 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return db.adminOverrides;
   }
   function recordOverride(db, email, patch) {
+    overrideGeneration++;
     var all = adminOverrides(db);
     var cur = all[email] || {};
-    Object.assign(cur, patch, { updatedAt: Date.now() });
+    // Monotonic: a tap on a device whose clock is behind the last
+    // override still wins over that older copy everywhere.
+    Object.assign(cur, patch,
+      { updatedAt: Math.max(Date.now(), (cur.updatedAt || 0) + 1) });
     all[email] = cur;
     return cur;
+  }
+  // Publish ONE student's override (unlock/lock) to the doc their
+  // phone reads live, immediately and in tap order. Each run re-reads
+  // the latest saved override at write time, so a slow earlier write
+  // can never land after — and undo — a newer Lock back / Unlock all.
+  var overridePublishChains = {};
+  function publishOverrideNow(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return Promise.resolve(false);
+    var run = async function () {
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) return false;
+      var ov = adminOverrides(load())[email];
+      if (!ov) return false;
+      return fsPatch("reduogAdmin/overrides/" + encodeURIComponent(email), sess,
+        { override: ov }, Date.now()).catch(function () { return false; });
+    };
+    var prev = overridePublishChains[email] || Promise.resolve();
+    var next = prev.then(run, run);
+    overridePublishChains[email] = next;
+    return next;
   }
   function registrySnapshot(a, db) {
     var snap = accountSnapshot(a);
@@ -2487,6 +2528,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       keep.lastSeenAt = Math.max(keep.lastSeenAt || 0, other.lastSeenAt || 0);
       keep.onlineUntil = Math.max(keep.onlineUntil || 0, other.onlineUntil || 0);
       keep.announcementSeen = Object.assign({}, other.announcementSeen || {}, keep.announcementSeen || {});
+      // Lock state is decided ONLY by unlockAllAt: a stale student
+      // mirror pushed after the admin locked/unlocked (newer sync
+      // time, older unlockAllAt) must never flip the panel back.
+      if ((other.unlockAllAt || 0) > (keep.unlockAllAt || 0)) {
+        keep.unlockAll = !!other.unlockAll;
+        keep.unlockAllAt = other.unlockAllAt || 0;
+      }
       registry[email] = keep;
     }
     mergeAnnouncements(db, state.announcements || []);
@@ -2651,27 +2699,41 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     ]);
     var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(",") +
       announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
-    var overridesHash = hashStr(JSON.stringify(adminOverrides(db)));
-    // Skip only when BOTH the admin state and the student-readable
-    // override docs are known pushed — a failed override write (e.g.
-    // Lock back) must retry, never be hidden by the state hash.
-    if (!keepalive && adminSync.pushedHash === hash &&
-        adminSync.overridesPushedHash === overridesHash) return true;
+    // Student-readable override docs FIRST — before the big admin
+    // state, library files and announcements: unlock/lock (and
+    // block/reset/edit) is the one thing the student's phone reads
+    // live, so it must land even if the admin signs out or closes
+    // the app right after tapping it. Only their own override — the
+    // registry stays admin-only. Each write re-reads the LATEST
+    // override if one changed while this push was in flight, so an
+    // older push can never overwrite a newer Lock back / Unlock all.
+    var ovSnapshot = adminOverrides(load());
+    var ovGen = overrideGeneration;
+    var overridesHash = hashStr(JSON.stringify(ovSnapshot));
+    var overridesOk = true;
+    if (keepalive || adminSync.overridesPushedHash !== overridesHash) {
+      var overrideEmails = Object.keys(ovSnapshot);
+      for (var o = 0; o < overrideEmails.length; o++) {
+        if (overrideGeneration !== ovGen) {
+          ovSnapshot = adminOverrides(load());
+          ovGen = overrideGeneration;
+          overrideEmails = Object.keys(ovSnapshot);
+          if (o >= overrideEmails.length) break;
+        }
+        var latestOv = ovSnapshot[overrideEmails[o]];
+        if (!latestOv) continue;
+        var ovOk = await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
+          { override: latestOv }, Date.now(), keepalive).catch(function () { return false; });
+        if (!ovOk) overridesOk = false;
+      }
+      if (overridesOk) adminSync.overridesPushedHash = overridesHash;
+    }
+    // Skip the state write only when it is known pushed AND the
+    // override docs above are known pushed — a failed override
+    // write (e.g. Lock back) must retry, never be hidden by hashes.
+    if (!keepalive && adminSync.pushedHash === hash && overridesOk) return true;
     var ok = await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/admin",
       sess, state, Date.now(), keepalive);
-    // Student-readable override docs FIRST, before library files and
-    // announcements: unlock/lock (and block/reset/edit) is the one
-    // thing the student's phone reads live, so it must land even if
-    // the admin signs out or closes the app right after tapping it.
-    // Only their own override — the registry stays admin-only.
-    var overridesOk = true;
-    var overrideEmails = Object.keys(adminOverrides(db));
-    for (var o = 0; o < overrideEmails.length; o++) {
-      var ovOk = await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
-        { override: adminOverrides(db)[overrideEmails[o]] }, Date.now(), keepalive).catch(function () { return false; });
-      if (!ovOk) overridesOk = false;
-    }
-    if (overridesOk) adminSync.overridesPushedHash = overridesHash;
     // Library file contents, one document per file (data URLs can be large).
     for (var i = 0; i < db.files.length; i++) {
       var f = db.files[i];
@@ -4261,10 +4323,24 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var a = find(db, args.email);
       if (!a) throw new Error("Account not found.");
       a.unlockAll = !!args.unlockAll;
-      a.unlockAllAt = Date.now(); a.syncUpdatedAt = Date.now();
+      // Strictly newer than every lock stamp already known — even if
+      // this device's clock is behind a previous tap's stamp. The
+      // latest tap is therefore always the one state everywhere:
+      // either locked or unlocked, never rejected as stale, never
+      // flipped back by an older copy.
+      var prevOv = adminOverrides(db)[a.email] || {};
+      a.unlockAllAt = Math.max(Date.now(), (a.unlockAllAt || 0) + 1,
+        (prevOv.unlockAllAt || 0) + 1);
+      a.syncUpdatedAt = Math.max(Date.now(), a.unlockAllAt);
       recordOverride(db, a.email, { unlockAll: a.unlockAll, unlockAllAt: a.unlockAllAt });
       log(a, a.unlockAll ? "unlock_all_by_admin" : "lock_all_by_admin", a.email);
       scheduleAdminPush();
+      // Land this exact lock/unlock on the student's phone now, not
+      // after the whole admin-state push. setTimeout runs after the
+      // fetch wrapper has saved this action, so the published
+      // override is the new state, exactly as tapped.
+      var ovEmail = a.email;
+      setTimeout(function () { publishOverrideNow(ovEmail).catch(function () {}); }, 0);
       return { ok: true, unlockAll: a.unlockAll,
         stream: confirmedStream(a) };
     },
