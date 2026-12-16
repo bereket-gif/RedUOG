@@ -2821,7 +2821,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       "EXPLANATION: If the student asks for an explanation — explain, what is, why, how, define, full detail, I am stuck, or an auto-sent 'Ask Buro' message from a lesson step — explain it directly and DEEPLY, but like a friend sitting beside them, not like a textbook chapter. Open with one friendly, simple line that makes the idea feel approachable ('Think of it like this…', 'This one looks scary, but the idea underneath is small'), then cover: the clear definition in correct words, why it matters, the key rules or formula, one worked example step by step, one easy real-life example, the common mistake students make, and one short exam tip. Vary the order and the headings naturally; use a heading only when it truly helps the student follow. Do NOT add a practice question and do NOT ask an A-D question.",
       "EXPLAIN-ONLY RULE: If the student says 'just explain', 'do not ask me a question yet', or asks for full detail on a shared lesson question, explain only — never ask a practice question, never list A-D choices for them to pick, and never write an answer key like [key:B]. A follow-up like 'i said just explain' means explain the previous shared question; it is not a new topic.",
       "CHOICES: 'Continue' means teach the NEXT part of the same topic that you have not covered yet, deeply, no question. 'Next topic' means move to a new topic in this unit that you have not explained yet and explain it deeply, no question. Only 'Ask me a question' (or the student clearly asking for a practice question, or confirming one) lets you ask a question. After a lesson explanation, Continue, Explain more or Next topic, end with exactly: '" + NEXT_LINE + "' (or the Amharic line above when answering in Amharic). For general requests (writing, translation, code, plans, general knowledge) just complete the task with a short friendly close; do not force that line.",
-      "QUESTIONS: Ask ONE multiple-choice question with options A, B, C, D only when the student chose 'Ask me a question' or clearly asked for or confirmed a practice question. Make the four choices clearly different from each other, with exactly one correct answer. Vary which letter (A, B, C or D) is correct. Double-check your own answer before sending so you never mark a correct answer wrong. End a question reply with 'Please choose A, B, C, or D.' and wait.",
+      "QUESTIONS: Ask ONE multiple-choice question with options A, B, C, D only when the student chose 'Ask me a question' or clearly asked for or confirmed a practice question. Make the four choices clearly different from each other, with exactly one correct answer. Vary which letter (A, B, C or D) is correct. Double-check your own answer before sending so you never mark a correct answer wrong. NO HINT WITH THE QUESTION (very important): when you ask the question, give NO hint, NO clue (ፍንጭ), NO explanation, NO reminder of the rule or fact being tested, and NO wording that leans toward, points to or makes one option look correct — not before the question, not inside it, not after the choices. Do not write 'Hint:', 'think about…', 'remember that…', 'keep in mind…', or anything like them, and do not explain why any option is right or wrong. A question reply is only: one short friendly line (like 'Okay, here is one for you 😊'), then the question itself, then A, B, C, D each on its own line, then 'Please choose A, B, C, or D.' — nothing else. The student must think and choose on their own; you explain only after they answer. End a question reply with 'Please choose A, B, C, or D.' and wait.",
       "When the student answers your A-D question with a letter, react like a friend first: if it is correct, celebrate with them warmly and specifically ('Yes! You got it — and that was the tricky one'); if it is wrong, be kind and never blunt ('Close — that choice catches a lot of students, here's why'), then explain in simple, correct words why the correct answer is correct and why their choice was wrong, and encourage them. Never just write 'Wrong.' Do not teach the next definition and do not ask another question. End with exactly: '" + NEXT_LINE + "'",
       "If the student asks for full detail, or says they got a question wrong, explain that exact question step by step in simple, correct words: why the correct answer is correct, and why the student's choice was wrong. No new practice question after it; end with the same choices line.",
       "FORMAT — never send one long block of text. Write in short paragraphs separated by a blank line, with a blank line before every heading, example, step group and closing line. Put each heading on its own line, each bullet or numbered step on its own line, each A-D choice on its own line, and code in a fenced code block with its lines and indentation kept. Use **bold** only for short headings and key terms. Avoid markdown tables unless the student asks. Match length to the task: short and natural for greetings, chat, thanks and translations (no headings or bullets needed there), deep (300-500 words) for explanations, complete for writing, plans and code. Remember the whole conversation and refer back naturally instead of restarting."
@@ -2862,6 +2862,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       extra.push("CONTINUE: Open with one short warm bridge in fresh words, then teach the next part of this topic that you have not covered yet — new content, new examples, correct simple words, no repetition of earlier parts, no question. End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'");
     } else if (nextTopic) {
       extra.push("NEXT TOPIC: Open with one short warm bridge in fresh words, then move to the next topic in this unit that you have not explained yet in this conversation and explain it deeply with correct simple words and a new example. No question. End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'");
+    } else if (askQuestion) {
+      extra.push("ASK ME A QUESTION — NO HINT: Ask ONE new multiple-choice question (A, B, C, D) on the topic just discussed. Give NO hint, NO clue (ፍንጭ), NO explanation, NO reminder of the rule or fact being tested, and no wording that leans toward or points to the correct option — not before the question, not inside it, not after the choices. Never write 'Hint:', 'think about…', 'remember that…' or 'keep in mind…'. Reply with only: one short friendly line, the question, A/B/C/D each on its own line, then 'Please choose A, B, C, or D.' and wait for their answer.");
     }
 
     if (inAmharic && !identityQ) {
@@ -2917,6 +2919,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (askQuestion) {
         var qLines = (t.match(/^\s*[A-D][.)]\s+\S/gm) || []).length;
         if (qLines < 4 || !/please choose a, b, c, or d|እባክዎ/i.test(t)) return true;
+        // No hint/clue/answer-leaning with the question itself.
+        if (/\bhint\b|ፍንጭ|\bclue\b|think about|remember that|keep in mind|the (correct )?answer is|this (points|suggests|means the answer)|look for the option/i.test(t)) return true;
+        // A question reply is only: one short friendly line, the
+        // question, A-D, then 'Please choose…'. Extra explanation
+        // before the choices or anything after D is a hint.
+        var qAll = t.split(/\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+        var aIdx = -1, dIdx = -1;
+        qAll.forEach(function (l, i) {
+          if (aIdx < 0 && /^A[.)]\s+\S/.test(l)) aIdx = i;
+          if (/^D[.)]\s+\S/.test(l)) dIdx = i;
+        });
+        if (aIdx > 3) return true;
+        if (aIdx >= 0 && qAll.slice(0, aIdx).join(" ").length > 500) return true;
+        if (dIdx >= 0 && qAll.slice(dIdx + 1).some(function (l) {
+          return !/please choose a, b, c, or d|እባክዎ/i.test(l);
+        })) return true;
       }
       return false;
     }
@@ -2991,11 +3009,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (/\[key:|\bas an ai\b|i cannot help|i can only help with|trouble connecting|\boffline\b|muse spark|meta created|bereket (created|made|built|developed)|created by bereket/i.test(x)) {
         throw new Error("bad-partial");
       }
+      if (askQuestion && /\bhint\b|ፍንጭ|\bclue\b|think about|remember that|keep in mind|the (correct )?answer is|this (points|suggests|means the answer)|look for the option/i.test(x)) {
+        throw new Error("bad-partial");
+      }
       if (repeatCheck && x.length > 350 && x.length - lastSimCheck > 350) {
         lastSimCheck = x.length;
         if (similarityToPrevious(x, prevReplies).score > 0.55) throw new Error("repeat-partial");
       }
-      emitPartial(x);
+      // A question reply is buffered, never streamed live: it is
+      // shown only after the no-hint check passes (accept types
+      // it out), so a hint can never flash on screen first.
+      if (!askQuestion) emitPartial(x);
     }
     function sseDelta(line) {
       var t = String(line || "").trim();
@@ -3098,6 +3122,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             + (firstName ? " The student's first name is spelled exactly \"" + firstName + "\"; copy that spelling exactly, never transliterate it, and use it occasionally and naturally." : "")
             + (inAmharic ? " Answer in simple, natural, spoken Amharic: short sentences, common everyday words, correct spelling, warm and friendly; keep exam terms in English in brackets. "
               + (studentGender ? "Use correct " + studentGender + " Amharic forms." : "Gender is unknown, so use neutral forms only (ሰላም! እንዴት ነው ጥናቱ? አብረን እንችላለን), never ነህ/ነሽ/እባክህ/እባክሽ.") : "")
+            + (askQuestion ? " The student asked for a practice question: ask ONE multiple-choice question (A, B, C, D) with NO hint, NO clue, NO explanation and no wording leaning toward the correct option — only one short friendly line, the question, the choices each on its own line, then 'Please choose A, B, C, or D.'" : "")
             + " Answer the last student message deeply, in correct simple words, without repeating earlier replies. Never send one long block: use short paragraphs separated by blank lines, and put each heading, bullet, numbered step and A-D choice on its own line.\n\n"
             + msgs.filter(function (m) { return m.role !== "system"; })
               .map(function (m) { return m.role + ": " + m.content.slice(0, 900); }).join("\n\n").slice(-1400);
@@ -3253,9 +3278,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             + (studentGender ? "Use correct " + studentGender + " forms. " : "Do not guess male or female: use neutral forms like ሰላም! እንዴት ነው ጥናቱ? አብረን እንችላለን, never ነህ/ነሽ/እባክህ/እባክሽ. ")
             + (firstName ? "Spell my name exactly \"" + firstName + "\" if you use it. " : "")
             + "Keep exam terms in English in brackets. Follow the format rules for this request exactly."
-          : "That reply did not answer my request correctly. Answer my last message itself, completely and directly, "
+          : (askQuestion
+            ? "That reply gave a hint or leaned toward the answer with the question. Ask me ONE multiple-choice question again (A, B, C, D) with NO hint, NO clue, NO explanation and no wording pointing to the correct option: only one short friendly line, the question, the four choices each on its own line, then 'Please choose A, B, C, or D.' Keep your warm, friendly friend tone."
+            : "That reply did not answer my request correctly. Answer my last message itself, completely and directly, "
           + "in correct, simple words: do not substitute a related topic, do not ask me to add detail, "
-          + "do not repeat previous replies, keep your warm, friendly friend tone, and follow the format rules for this request exactly." }]);
+          + "do not repeat previous replies, keep your warm, friendly friend tone, and follow the format rules for this request exactly.") }]);
         attempt += consumed;
         continue;
       }
