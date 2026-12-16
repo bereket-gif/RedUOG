@@ -2,17 +2,144 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.14" />
+<meta name="reduog-build" content="2026-12-16.16" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.50e1a470.js" />
+<link rel="preload" as="script" href="assets/core.72678a30.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
 (function(){try{var mark=function(el){if(el&&el.tagName&&/^(IMG|IFRAME)$/.test(el.tagName)){if(!el.getAttribute("loading"))el.setAttribute("loading","lazy");if(el.tagName==="IMG"&&!el.getAttribute("decoding"))el.setAttribute("decoding","async");}};
 new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNodes.forEach(function(n){if(n.nodeType===1){mark(n);n.querySelectorAll&&n.querySelectorAll("img,iframe").forEach(mark);}});});}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})();
+</script>
+<script>
+/* Every screen opens from the top — website and APK alike (the APK
+   loads this same page). Covers first open / reopen, tab and menu
+   navigation, any screen whose heading changes (subject, unit,
+   lesson, chapter, exam, settings, notes, admin…), dialogs/PDF
+   viewers, and the side menu drawer. Buro is never touched: while
+   her chat is on screen this does nothing at all, and her message
+   list is always excluded from scrolling. */
+(function () {
+  "use strict";
+  try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (e) {}
+  var interactAt = 0;
+  ["pointerdown", "touchstart", "wheel", "keydown"].forEach(function (type) {
+    document.addEventListener(type, function () { interactAt = Date.now(); }, { passive: true, capture: true });
+  });
+  function buroPresent() { return !!document.querySelector(".buro-messages"); }
+  function topAll() {
+    if (buroPresent()) return;
+    try {
+      var root = document.querySelector("[data-generated-space-root]");
+      if (root) { root.scrollTop = 0; root.scrollLeft = 0; }
+      window.scrollTo(0, 0);
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+      /* Inner scroll areas too (menu drawer, passage box, panels) —
+         never Buro's chat, and never inside an open dialog/PDF,
+         whose own opening is handled separately below. */
+      var els = document.querySelectorAll("aside, section, div, main, ul");
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.scrollTop > 0 && !el.closest(".buro-messages") && !el.closest("[role='dialog']")) {
+          el.scrollTop = 0;
+        }
+      }
+    } catch (e) {}
+  }
+  function topSoon(token) {
+    [40, 200, 500].forEach(function (delay) {
+      setTimeout(function () {
+        if (interactAt > token + 90) return; /* student already interacting */
+        topAll();
+      }, delay);
+    });
+  }
+  /* Identity of the open screen: its first headings. A changed
+     heading after a tap means a new screen opened. */
+  function signature() {
+    var heads = document.querySelectorAll("h1, h2");
+    var parts = [];
+    for (var i = 0; i < heads.length && parts.length < 4; i++) {
+      var h = heads[i];
+      if (h.closest("header, nav, aside, [role='dialog']")) continue;
+      if (!h.getClientRects().length) continue;
+      parts.push((h.textContent || "").replace(/\s+/g, " ").trim());
+    }
+    var dlg = document.querySelector("[role='dialog']");
+    if (dlg) parts.push("dialog:" + (dlg.getAttribute("aria-label") || ""));
+    return parts.join(" | ");
+  }
+  document.addEventListener("click", function (ev) {
+    if (buroPresent()) return; /* don't touch Buro */
+    var el = ev.target && ev.target.closest ? ev.target.closest("button, a, [role='button']") : null;
+    if (!el || el.disabled) return;
+    if (el.closest("[aria-label='Answer choices']")) return;
+    var label = ((el.getAttribute && el.getAttribute("aria-label")) || el.textContent || "")
+      .replace(/\s+/g, " ").trim();
+    if (/study room|buro/i.test(label)) return; /* opening Buro: untouched */
+    var token = Date.now();
+    if (/^(open menu|more menu)$/i.test(label)) {
+      /* Side menu drawer always opens from its top. */
+      [30, 200].forEach(function (delay) {
+        setTimeout(function () {
+          var menu = document.querySelector("aside[aria-label='Menu']");
+          if (menu) menu.scrollTop = 0;
+        }, delay);
+      });
+      return;
+    }
+    var before = signature();
+    var isNav = !!el.closest("nav[aria-label='Main'], aside[aria-label='Menu']");
+    [40, 200, 500].forEach(function (delay) {
+      setTimeout(function () {
+        if (interactAt > token + 90) return;
+        if (buroPresent()) return;
+        if (isNav || signature() !== before) topAll();
+      }, delay);
+    });
+  }, true);
+  /* Dialogs and PDF/file viewers open from their top. */
+  try {
+    new MutationObserver(function (mutations) {
+      mutations.forEach(function (m) {
+        if (!m.addedNodes) return;
+        m.addedNodes.forEach(function (node) {
+          if (node.nodeType !== 1) return;
+          var dialogs = [];
+          if (node.matches && node.matches("[role='dialog']")) dialogs.push(node);
+          if (node.querySelectorAll) node.querySelectorAll("[role='dialog']").forEach(function (d) { dialogs.push(d); });
+          dialogs.forEach(function (dlg) {
+            if (dlg.querySelector(".buro-messages")) return;
+            var reset = function () {
+              if (dlg.scrollTop > 0) dlg.scrollTop = 0;
+              dlg.querySelectorAll("div, section").forEach(function (el) {
+                if (el.scrollTop > 0 && !el.closest(".buro-messages")) el.scrollTop = 0;
+              });
+            };
+            reset();
+            requestAnimationFrame(reset);
+            setTimeout(reset, 250);
+          });
+        });
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  /* First open, reopen, back/forward-cache restore: from the top. */
+  window.addEventListener("pageshow", function () { topSoon(Date.now()); });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { topSoon(Date.now()); });
+  } else topSoon(Date.now());
+  /* Returning to the app after a while: from the top again. */
+  var hiddenAt = 0;
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 20000) topSoon(Date.now());
+  });
+})();
 </script>
 <script>
 /* Remedial UOG 2019 — auto-update.
@@ -24,7 +151,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.14";
+  var BUILD = "2026-12-16.16";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -308,9 +435,14 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
     var trail = (snap.trail || []).filter(function (l) { return l && !DANGEROUS.test(l); });
     var deadline = Date.now() + 25000;
     function restoreScrollAndInputs() {
-      var root = document.querySelector("[data-generated-space-root]");
-      if (root && snap.scrollRoot) root.scrollTop = snap.scrollRoot;
-      if (snap.scrollWin) window.scrollTo(0, snap.scrollWin);
+      // Every opened screen starts scrolled to the top after an
+      // auto-update reload too — except Buro, whose chat scroll and
+      // typing behavior are left exactly as they are.
+      if (!document.querySelector(".buro-messages")) {
+        var root = document.querySelector("[data-generated-space-root]");
+        if (root) { root.scrollTop = 0; root.scrollLeft = 0; }
+        window.scrollTo(0, 0);
+      }
       (snap.inputs || []).forEach(function (item) {
         if (!item.key) return;
         document.querySelectorAll("input, textarea").forEach(function (el) {
@@ -888,7 +1020,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     email = String(email || "").trim().toLowerCase();
     return db.accounts.find(function (a) { return a.email === email; }) || null;
   }
-  function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll }; }
+  // Stream is NEVER guessed. Only the registration record (kyc.stream,
+  // chosen at sign-up / set by admin / restored from Firebase) confirms
+  // a student's stream. A profile-only stream may be an old defaulted
+  // value, so it stays unconfirmed until the Firebase profile is
+  // fetched and checked on login / reopen (fetchConfirmedStream).
+  function validStream(v) { return v === "natural" || v === "social" ? v : ""; }
+  function confirmedStream(a) { return a ? validStream(a.kyc && a.kyc.stream) : ""; }
+  function streamError() {
+    return new Error("We couldn't confirm your stream (Natural or Social Science) for this account yet. " +
+      "Check your connection, then sign in again — your Library opens with exactly your stream's subjects once it is confirmed. " +
+      "If this keeps happening, contact the Remedial UOG 2019 team.");
+  }
+  function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll,
+    stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a) }; }
   function log(a, type, detail, subject, correct, durationSecs) {
     a.activity.unshift({ type: type, detail: detail || "", subject: subject || "", correct: correct == null ? null : !!correct, durationSecs: durationSecs == null ? null : durationSecs, createdAt: now() });
     a.activity = a.activity.slice(0, 300);
@@ -897,7 +1042,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function defaultProfile(a) {
     return {
       name: (a.kyc && a.kyc.fullName) || a.email.split("@")[0] || "Student",
-      stream: (a.kyc && a.kyc.stream) || "natural", examYear: "2019", studyTime: "20:00",
+      stream: confirmedStream(a), examYear: "2019", studyTime: "20:00",
       morningReminder: true, sessionReminder: true, streakReminder: true,
       language: "en", theme: "light", scheduleSubjects: [], scheduleDays: [],
       scheduleEndTime: "", sessionMins: 120, scheduleTheme: "green", schedulePinnedUnit: ""
@@ -908,7 +1053,16 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       salt: "", hash: "", kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
       syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0 };
   }
-  function ensureProfile(a) { if (!a.profile && a.role !== "admin") a.profile = defaultProfile(a); }
+  function ensureProfile(a) {
+    if (!a.profile && a.role !== "admin") a.profile = defaultProfile(a);
+    if (a.profile) {
+      // Persisted profile always carries the exact confirmed stream;
+      // a stale/conflicting profile stream is repaired from registration.
+      var cs = confirmedStream(a);
+      if (cs) a.profile.stream = cs;
+      else if (!validStream(a.profile.stream)) a.profile.stream = "";
+    }
+  }
   function startSession(db, a) {
     var token = rand(32);
     db.sessions[token] = { email: a.email, exp: Date.now() + TTL };
@@ -934,10 +1088,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var digits = String(args.phone || "").replace(/[\s()-]/g, "");
     if (!/^\+?\d{9,15}$/.test(digits)) throw new Error("Enter a valid phone number, e.g. 0911 234 567.");
     var old = a.kyc;
+    var stream = validStream(old && old.stream) || validStream(args.stream);
+    if (!stream) throw new Error("Choose your stream — Natural Science or Social Science.");
     a.kyc = {
       fullName: [args.firstName, args.secondName, args.lastName].join(" ").trim(),
       phone: args.phone, school: (old && old.school) || "",
-      stream: (old && old.stream) || args.stream, gender: (old && old.gender) || args.gender,
+      stream: stream, gender: (old && old.gender) || args.gender,
       examYear: (old && old.examYear) || "2019", region: (old && old.region) || "", verified: true
     };
     ensureProfile(a);
@@ -945,8 +1101,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
   }
   function userOut(a) {
+    ensureProfile(a);
     var mh = lsJSON("reduog-mock-history-v1:" + a.email, []);
     return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll, createdAt: a.createdAt,
+      stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a),
       kyc: a.kyc, profile: a.profile, attempts: a.attempts.slice(0, 500), units: a.units,
       sessions: a.sessions, activity: a.activity.slice(0, 100),
       mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [] };
@@ -1022,6 +1180,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (sess) {
       await withTimeout(ensureStudentSync(load(), email, true), 25000);
       await withTimeout(studentPush(email), 12000);
+    } else {
+      // Offline / unreachable at login: queue it — the online, launch
+      // and visibility handlers pull + push automatically later.
+      markPendingSync(email);
     }
     refreshUi();
   }
@@ -1068,9 +1230,25 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     m.lastPush = m.lastPush || 0; m.lastPull = m.lastPull || 0;
     m.registryHash = m.registryHash || ""; m.registryAt = m.registryAt || 0;
     m.adminStateAt = m.adminStateAt || 0;
+    m.pendingSync = m.pendingSync || 0;
     return m;
   }
   function saveMeta(email, m) { lsSet(SYNC_META_PREFIX + email, JSON.stringify(m)); }
+  // Durable offline queue: every local change (progress, notes, chats,
+  // mock, settings) marks pendingSync on-device; it survives closing
+  // the app/APK and is cleared only after a successful Firebase push.
+  // Online / launch / login / visibility-return run syncStudentNow
+  // (pull + merge newest, then push), so queued work syncs by itself
+  // whenever internet returns — nothing waits for a manual refresh.
+  function markPendingSync(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    var m = metaFor(email); m.pendingSync = Date.now(); saveMeta(email, m);
+  }
+  function clearPendingSync(email, since) {
+    var m = metaFor(email);
+    if (m.pendingSync && (!since || m.pendingSync <= since)) { m.pendingSync = 0; saveMeta(email, m); }
+  }
 
   // ---- Firebase Auth (REST, same project the app already uses) ----
   function fbReadSession(admin) { return lsJSON(admin ? ADMIN_FB_KEY : FB_SESSION_KEY, null); }
@@ -1267,12 +1445,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (snap.createdAt && (!local.createdAt || snap.createdAt < local.createdAt)) local.createdAt = snap.createdAt;
     if (snap.provider && local.provider !== "local") local.provider = snap.provider;
     if (cloudProfileAt > localProfileAt) {
-      if (snap.kyc) local.kyc = clone(snap.kyc);
+      // Newer profile wins, but an unconfirmed snapshot never erases a
+      // confirmed registration/stream already on this device.
+      if (snap.kyc && (validStream(snap.kyc.stream) || !confirmedStream(local))) local.kyc = clone(snap.kyc);
       if (snap.profile) local.profile = clone(snap.profile);
       local.blocked = !!snap.blocked;
       local.profileUpdatedAt = cloudProfileAt;
     } else {
-      if (!local.kyc && snap.kyc) local.kyc = clone(snap.kyc);
+      // Local profile newer (e.g. offline settings change): keep it,
+      // but still take the confirmed registration/stream from cloud
+      // when this device has none — a stale guessed profile stream
+      // must never outrank the real stream.
+      if (!confirmedStream(local) && snap.kyc && validStream(snap.kyc.stream)) local.kyc = clone(snap.kyc);
+      else if (!local.kyc && snap.kyc) local.kyc = clone(snap.kyc);
       if (!local.profile && snap.profile) local.profile = clone(snap.profile);
     }
     if ((snap.unlockAllAt || 0) > (local.unlockAllAt || 0)) {
@@ -1483,12 +1668,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   async function studentPush(email, keepalive) {
     email = String(email || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL) return false;
+    var pushStartedAt = Date.now();
+    var acct0 = find(load(), email);
+    if (acct0 && acct0.role !== "admin" && !confirmedStream(acct0)) {
+      // Never push an unconfirmed/defaulted profile over the real
+      // Firebase profile. Registration/stream confirmation schedules
+      // a fresh push once the exact stream is known.
+      markPendingSync(email);
+      return false;
+    }
     var sess = await fbSessionFor(email, false);
-    if (!sess) return false;
+    if (!sess) { markPendingSync(email); return false; }
     var st0 = syncState[email] || (syncState[email] = {});
     if (!st0.pullOk) {
       await ensureStudentSync(load(), email, false);
       if (!st0.pullOk) {
+        markPendingSync(email);
         clearTimeout(pushTimers[email]);
         pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); }, 10000);
         return false;
@@ -1501,6 +1696,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var st = syncState[email] || (syncState[email] = {});
     if (!keepalive && st.pushedHash === hash) {
       await registryMirror(email, sess, docs);
+      clearPendingSync(email, pushStartedAt);
       return true;
     }
     var base = "users/" + encodeURIComponent(sess.uid) + "/sync/";
@@ -1529,6 +1725,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // The parent users/{uid} doc counts too: it is what lets the admin
     // list this account, so a failed parent write must retry.
     var ok = results.every(Boolean);
+    if (!ok) markPendingSync(email);
     if (!ok) {
       st.retries = (st.retries || 0) + 1;
       if (st.retries <= 6) {
@@ -1540,6 +1737,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (ok) {
       st.pushedHash = hash;
       var meta = metaFor(email); meta.lastPush = Date.now(); saveMeta(email, meta);
+      clearPendingSync(email, pushStartedAt);
       await registryMirror(email, sess, docs);
     }
     return ok;
@@ -1604,7 +1802,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       a.blocked = ov.blocked;
       a.profileUpdatedAt = Math.max(a.profileUpdatedAt || 0, ov.blockedAt || 0);
     }
-    if (ov.kyc && (ov.updatedAt || 0) >= (a.profileUpdatedAt || 0)) {
+    if (ov.kyc && ((ov.updatedAt || 0) >= (a.profileUpdatedAt || 0) || !confirmedStream(a))) {
       a.kyc = Object.assign({}, a.kyc || {}, clone(ov.kyc));
       ensureProfile(a);
       if (a.profile) { a.profile.name = a.kyc.fullName; a.profile.stream = a.kyc.stream; a.profile.examYear = a.kyc.examYear; }
@@ -1625,6 +1823,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function scheduleStudentPush(email) {
     email = String(email || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL) return;
+    markPendingSync(email);
     clearTimeout(pushTimers[email]);
     pushTimers[email] = setTimeout(function () {
       studentPush(email).catch(function () {});
@@ -1659,6 +1858,85 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       finally { st.pulling = null; }
     })();
     return st.pulling;
+  }
+
+  // Fetch the Firebase profile and confirm the exact stream BEFORE
+  // subjects are shown. Used on login and on reopen whenever the
+  // on-device stream is missing, invalid, profile-only (possibly an
+  // old guessed default) or conflicting. A confirmed cached stream
+  // never waits for this — login/reopen stay instant, offline too.
+  async function fetchConfirmedStream(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return null;
+    var cur = find(load(), email);
+    if (cur && confirmedStream(cur)) { ensureProfile(cur); return cur; }
+    var st = syncState[email] || (syncState[email] = {});
+    if (st.streamFetchAt && Date.now() - st.streamFetchAt < 15000) return null;
+    st.streamFetchAt = Date.now();
+    var sess = await fbSessionFor(email, false);
+    if (!sess) return null;
+    await withTimeout(ensureStudentSync(load(), email, true), 25000);
+    cur = find(load(), email);
+    if (cur && confirmedStream(cur)) { ensureProfile(cur); return cur; }
+    // Fallbacks if the account document is missing: the registry
+    // mirror and the admin override can still hold the registration.
+    try {
+      var reg = await fsGet("reduogRegistry/" + encodeURIComponent(sess.uid), sess);
+      if (reg.data && reg.data.account) {
+        var db2 = load(); var a2 = find(db2, email);
+        if (!a2) { a2 = newAccount(email, "firebase"); db2.accounts.push(a2); }
+        mergeAccount(a2, reg.data.account, reg.updatedAt);
+        ensureProfile(a2); save(db2);
+        cur = find(load(), email);
+        if (cur && confirmedStream(cur)) return cur;
+      }
+      var ov = await fsGet("reduogAdmin/overrides/" + encodeURIComponent(email), sess);
+      if (ov.data && ov.data.override) {
+        var db3 = load(); var a3 = find(db3, email);
+        if (a3) { await applyOverride(db3, a3, ov.data.override); ensureProfile(a3); save(db3); }
+        cur = find(load(), email);
+        if (cur && confirmedStream(cur)) return cur;
+      }
+    } catch (e) {}
+    return null;
+  }
+  // Merge a fetched/confirmed account into the action's account copy,
+  // preserving this device's password hash.
+  function adoptFetched(a, fetched) {
+    if (!fetched) return a;
+    var salt = a.salt, hash = a.hash, pwAt = a.passwordUpdatedAt || 0;
+    mergeAccount(a, accountSnapshot(fetched), fetched.syncUpdatedAt || 0);
+    if (hash) { a.salt = salt; a.hash = hash; }
+    a.passwordUpdatedAt = Math.max(pwAt, a.passwordUpdatedAt || 0);
+    ensureProfile(a);
+    return a;
+  }
+
+  // Pull (merge newest, union progress/notes/chats/mock — nothing
+  // local is lost) then push the merged state, clearing the durable
+  // offline queue. Runs automatically on launch, login, internet
+  // returning and returning to the app; throttled when nothing is
+  // queued so normal use is never interrupted.
+  async function syncStudentNow(email, force) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return false;
+    var st = syncState[email] || (syncState[email] = {});
+    if (st.syncing) return st.syncing;
+    var pending = metaFor(email).pendingSync;
+    if (!force && !pending && st.lastSyncNowAt && Date.now() - st.lastSyncNowAt < 5 * 60 * 1000) return true;
+    st.syncing = (async function () {
+      try {
+        var sess = await fbSessionFor(email, false);
+        if (!sess) { markPendingSync(email); return false; }
+        await withTimeout(ensureStudentSync(load(), email, true), 25000);
+        var ok = await withTimeout(studentPush(email), 15000);
+        st.lastSyncNowAt = Date.now();
+        refreshUi();
+        return !!ok;
+      } catch (e) { markPendingSync(email); return false; }
+      finally { st.syncing = null; }
+    })();
+    return st.syncing;
   }
 
   // ---- admin cloud registry / files / overrides ----
@@ -2033,10 +2311,27 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 
   // Flush pending sync when the page is hidden/closed or back online.
   function flushSync() {
+    var seen = {};
     Object.keys(pushTimers).forEach(function (key) {
+      seen[key] = 1;
       if (key === "__admin") { adminPush(true).catch(function () {}); }
       else studentPush(key, true).catch(function () {});
     });
+    // Queued offline work with no live timer still flushes on hide.
+    try {
+      var db = load(); var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      if (sess && sess.email !== ADMIN_EMAIL && !seen[sess.email] && metaFor(sess.email).pendingSync) {
+        studentPush(sess.email, true).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function currentSessionEmail() {
+    try {
+      var db = load(); var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      return sess ? sess.email : "";
+    } catch (e) { return ""; }
   }
   try {
     document.addEventListener("visibilitychange", function () {
@@ -2046,17 +2341,26 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var token = lsGet("study-app-token");
         var sess = token && db.sessions[token];
         if (sess && sess.email === ADMIN_EMAIL) ensureAdminSync(db, false);
-        else if (sess) ensureStudentSync(db, sess.email, false);
+        else if (sess) syncStudentNow(sess.email, false);
       }
     });
     window.addEventListener("pagehide", flushSync);
+    // Internet returned: pull + merge newest, then push every queued
+    // offline change automatically (website and APK alike).
     window.addEventListener("online", function () {
-      var db = load();
-      var token = lsGet("study-app-token");
-      var sess = token && db.sessions[token];
-      if (sess && sess.email === ADMIN_EMAIL) ensureAdminSync(db, true);
-      else if (sess) ensureStudentSync(db, sess.email, true);
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) ensureAdminSync(load(), true);
+      else if (email) syncStudentNow(email, true);
     });
+    // Safety net: while work is queued and we are online, retry sync
+    // even if the online event was missed (common in WebViews/APK).
+    setInterval(function () {
+      try {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        var email = currentSessionEmail();
+        if (email && email !== ADMIN_EMAIL && metaFor(email).pendingSync) syncStudentNow(email, false);
+      } catch (e) {}
+    }, 30000);
   } catch (e) {}
 
 
@@ -2926,6 +3230,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var email = String(args.email).trim().toLowerCase();
       if (email === ADMIN_EMAIL) throw new Error("This email is reserved. Sign in instead.");
       if (!/^\d{6}$/.test(args.password || "")) throw new Error("Password must be exactly 6 numbers.");
+      if (!validStream(args.stream)) throw new Error("Choose your stream — Natural Science or Social Science.");
       if (find(db, email)) throw new Error("An account with this email already exists. Sign in instead.");
       var a = newAccount(email, "local"); db.accounts.push(a);
       await setPassword(a, args.password);
@@ -2977,20 +3282,37 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         a.passwordUpdatedAt = Date.now();
         ensureProfile(a);
         if (a.blocked) throw new Error(BLOCKED);
+        if (!confirmedStream(a)) {
+          // New phone / APK / cleared cache: check the user's stream
+          // from Firebase BEFORE entering, so the Library opens with
+          // exactly their subjects — never a guessed stream. A
+          // confirmed cached stream skips this and enters instantly.
+          var fetchedIn = await fetchConfirmedStream(email);
+          if (!fetchedIn) throw streamError();
+          adoptFetched(a, fetchedIn);
+          if (a.blocked) throw new Error(BLOCKED);
+        }
         log(a, "signed_in", email);
         var tokenIn = startSession(db, a);
-        // Password verified: enter now. Cloud restore (profile, stream,
-        // progress, chats, mocks) merges in the background and the
-        // screen refreshes in place with the exact data; a cloud block
-        // is shown by that refresh.
+        // Stream confirmed: enter now (Library, own stream). Remaining
+        // cloud restore/push continues silently in the background.
         backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, false); });
         return { token: tokenIn, account: accountOut(a) };
       }
-      // Local sign-in: password already verified on this device, so
-      // enter immediately with the exact local profile/progress/stream.
-      // Firebase session (creating the account for older local-only
-      // accounts), cloud merge and push run in the background and
-      // refresh the screen in place when they land.
+      if (!confirmedStream(a)) {
+        // Cached account without a confirmed stream (missing/stale/
+        // old guessed default): verify with Firebase and fetch the
+        // exact stream before showing any subjects.
+        var fbSessLocal = await withTimeout(fbEnsure(email, args.password, true, false), 9000);
+        var fetchedLocal = fbSessLocal ? await fetchConfirmedStream(email) : null;
+        if (!fetchedLocal) throw streamError();
+        adoptFetched(a, fetchedLocal);
+        if (a.blocked) throw new Error(BLOCKED);
+      }
+      // Local sign-in with confirmed stream: password already verified
+      // on this device, so enter immediately (Library, own stream,
+      // works offline). Firebase merge + queued push run silently in
+      // the background and refresh the screen in place when they land.
       log(a, "signed_in", email);
       var tokenLocal = startSession(db, a);
       backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, true); });
@@ -3010,11 +3332,24 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!a) { a = newAccount(email, "firebase"); db.accounts.push(a); }
       if (a.blocked) throw new Error(BLOCKED);
       ensureProfile(a);
+      // Sign-up passes the chosen registration (incl. stream) so it is
+      // saved atomically with the account before entering.
+      if (args.registration && validStream(args.registration.stream) && !confirmedStream(a)) {
+        saveRegistration(a, args.registration);
+      }
       var existingSess = fbReadSession(false);
       if (!existingSess || existingSess.uid !== user.localId) {
         fbStoreSession(false, { uid: user.localId, email: email, idToken: args.idToken,
           refreshToken: existingSess && existingSess.email === email ? existingSess.refreshToken : "",
           expiresAt: Date.now() + 50 * 60 * 1000 });
+      }
+      if (!confirmedStream(a)) {
+        // Sign-in without a confirmed on-device stream: fetch the
+        // Firebase profile first; subjects never open on a guess.
+        var fetchedFb = await fetchConfirmedStream(email);
+        if (!fetchedFb) throw streamError();
+        adoptFetched(a, fetchedFb);
+        if (a.blocked) throw new Error(BLOCKED);
       }
       log(a, "signed_in", email);
       var tokenFb = startSession(db, a);
@@ -3066,21 +3401,33 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       return { ok: true };
     },
     getState: async function (db, args) {
-      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [] };
+      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
+        stream: "", streamConfirmed: false };
       try { window.__reduogUnlockAll = false; } catch (e) {}
       if (!args.token) return empty;
       var a;
       try { a = requireAccount(db, args.token); }
       catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
       ensureProfile(a);
+      if (a.role !== "admin" && !confirmedStream(a)) {
+        // Reopen/refresh with missing/stale stream: fetch the Firebase
+        // profile before any subjects are shown (core shows only a
+        // checking screen until streamConfirmed). Confirmed cached
+        // stream returns instantly, offline included.
+        var fetchedState = await fetchConfirmedStream(a.email);
+        if (fetchedState) adoptFetched(a, fetchedState);
+        if (a.blocked) return Object.assign({}, empty, { blocked: true });
+      }
       try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
       return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
+        stream: confirmedStream(a), streamConfirmed: a.role === "admin" || !!confirmedStream(a),
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     },
     saveProfile: async function (db, args) {
       var a = requireAccount(db, args.token);
       var p = Object.assign({}, args); delete p.token;
-      if (a.kyc) { p.name = a.kyc.fullName; p.stream = a.kyc.stream; }
+      if (confirmedStream(a)) { p.name = a.kyc.fullName; p.stream = confirmedStream(a); }
+      else p.stream = validStream(a.profile && a.profile.stream);
       a.profile = p; a.profileUpdatedAt = Date.now(); log(a, "profile_saved", p.name); scheduleStudentPush(a.email);
       return { ok: true };
     },
@@ -3158,7 +3505,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       log(a, a.unlockAll ? "unlock_all_by_admin" : "lock_all_by_admin", a.email);
       scheduleAdminPush();
       return { ok: true, unlockAll: a.unlockAll,
-        stream: (a.kyc && a.kyc.stream) || (a.profile && a.profile.stream) || "natural" };
+        stream: confirmedStream(a) };
     },
     adminResetPassword: async function (db, args) {
       requireAdmin(db, args.token);
@@ -3174,6 +3521,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     },
     adminUpdateUser: async function (db, args) {
       requireAdmin(db, args.token);
+      if (!validStream(args.stream)) throw new Error("Choose Natural Science or Social Science for this student.");
       var a = find(db, args.email);
       if (!a) throw new Error("Account not found.");
       a.kyc = Object.assign({}, a.kyc || { gender: "", verified: true }, {
@@ -3269,7 +3617,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // core) and cloud sync refreshes the screen in place when it lands.
   try {
     window.__reduogInitialState = function (token) {
-      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [] };
+      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
+        stream: "", streamConfirmed: false };
       try { window.__reduogUnlockAll = false; } catch (e) {}
       if (!token) return empty;
       var a;
@@ -3277,7 +3626,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
       ensureProfile(a);
       try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
+      // Unconfirmed stream: core shows only the checking screen (no
+      // subjects) while getState fetches the Firebase profile.
       return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
+        stream: confirmedStream(a), streamConfirmed: a.role === "admin" || !!confirmedStream(a),
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     };
   } catch (e) {}
@@ -3299,7 +3651,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           var syncEmail = preSess.email;
           backgroundIdle(function () {
             if (syncEmail === ADMIN_EMAIL) return ensureAdminSync(load(), false);
-            return ensureStudentSync(load(), syncEmail, false);
+            // Launch/reopen: silent background pull + push of any
+            // queued offline work. No sync UI, ever.
+            return syncStudentNow(syncEmail, false);
           });
         }
       }
@@ -3337,7 +3691,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.50e1a470.js",
+    core: "assets/core.72678a30.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
