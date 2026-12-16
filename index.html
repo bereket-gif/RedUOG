@@ -2,12 +2,92 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.20" />
+<meta name="reduog-build" content="2026-12-16.22" />
+<script>/* Per-window session: the admin panel and a student account can be
+   open in the SAME browser at the same time. Each window/tab keeps its
+   own sign-in token, Firebase session, navigation and admin-panel
+   position in sessionStorage, so signing in/out in one window never
+   overwrites another window. The last-used values still persist in
+   localStorage, so a reopened browser/APK enters the last account
+   exactly as before; a new window inherits that account until it
+   signs out or signs in as someone else — in that window only. */
+(function () {
+  try {
+    var TAB_KEYS = {
+      "study-app-token": 1,
+      "study-app-firebase-session": 1,
+      "reduog-admin-firebase-session": 1,
+      "reduog-nav-v1": 1,
+      "reduog-nav-study-v1": 1,
+      "reduog-nav-quiz-v1": 1,
+      "reduog-auth-mode-v1": 1,
+      "reduog-admin-ui-v1": 1
+    };
+    var EMPTY = "\u0000reduog-tab-empty";
+    var nativeGet = Storage.prototype.getItem;
+    var nativeSet = Storage.prototype.setItem;
+    var nativeRemove = Storage.prototype.removeItem;
+    function isTabKey(key) {
+      return Object.prototype.hasOwnProperty.call(TAB_KEYS, String(key));
+    }
+    function tabValue(key) {
+      try {
+        var v = nativeGet.call(sessionStorage, "reduog-tab:" + key);
+        if (v === EMPTY) return { set: true, value: null };
+        if (v !== null) return { set: true, value: v };
+      } catch (e) {}
+      return { set: false, value: null };
+    }
+    function sharedValue(key) {
+      try { return nativeGet.call(localStorage, key); } catch (e) { return null; }
+    }
+    Storage.prototype.getItem = function (key) {
+      key = String(key);
+      if (this === localStorage && isTabKey(key)) {
+        var t = tabValue(key);
+        if (t.set) return t.value;
+        var shared = sharedValue(key);
+        if (shared !== null) {
+          try { nativeSet.call(sessionStorage, "reduog-tab:" + key, shared); } catch (e) {}
+        }
+        return shared;
+      }
+      return nativeGet.call(this, key);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      key = String(key); value = String(value);
+      if (this === localStorage && isTabKey(key)) {
+        try { nativeSet.call(sessionStorage, "reduog-tab:" + key, value); } catch (e) {}
+        /* Shared copy = last-used account, for reopen/APK entry. Other
+           open windows keep their own sessionStorage copy untouched. */
+        return nativeSet.call(localStorage, key, value);
+      }
+      return nativeSet.call(this, key, value);
+    };
+    Storage.prototype.removeItem = function (key) {
+      key = String(key);
+      if (this === localStorage && isTabKey(key)) {
+        var t = tabValue(key);
+        var prev = t.set ? t.value : sharedValue(key);
+        try { nativeSet.call(sessionStorage, "reduog-tab:" + key, EMPTY); } catch (e) {}
+        /* Clear the shared last-used copy only when it is this
+           window's own value — signing out the student window must
+           never sign out the admin window, and the reverse. */
+        if (prev !== null && sharedValue(key) === prev) {
+          return nativeRemove.call(localStorage, key);
+        }
+        return;
+      }
+      return nativeRemove.call(this, key);
+    };
+  } catch (e) {}
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.ffe5eacd.js" />
+<link rel="preload" as="script" href="assets/core.live2201.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -151,7 +231,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.20";
+  var BUILD = "2026-12-16.22";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -981,10 +1061,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   var TTL = 7 * 24 * 3600 * 1000;
   var realFetch = window.fetch.bind(window);
 
+  var lastDbRaw = null;
   function load() {
     try {
-      var db = JSON.parse(localStorage.getItem(DB_KEY) || "null");
-      if (db && db.accounts) return db;
+      var raw = localStorage.getItem(DB_KEY);
+      var db = JSON.parse(raw || "null");
+      if (db && db.accounts) { lastDbRaw = raw; return db; }
     } catch (e) {}
     return { accounts: [], sessions: {}, files: [], nextFileId: 1, announcements: [] };
   }
@@ -993,15 +1075,53 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // Never clear saved accounts: refuse to overwrite a stored db that
       // has accounts (or unreadable saved data) with an empty one.
       if (!db.accounts || db.accounts.length === 0) {
-        var raw = localStorage.getItem(DB_KEY);
-        if (raw && raw.length > 2) {
+        var raw0 = localStorage.getItem(DB_KEY);
+        if (raw0 && raw0.length > 2) {
           var prev = null;
-          try { prev = JSON.parse(raw); } catch (e) {}
+          try { prev = JSON.parse(raw0); } catch (e) {}
           if (!prev || (prev.accounts && prev.accounts.length > 0)) return;
         }
       }
-      localStorage.setItem(DB_KEY, JSON.stringify(db));
+      var currentRaw = localStorage.getItem(DB_KEY);
+      // Another window (admin or student, same browser) saved while
+      // this copy was being changed: merge that exact fresh state in
+      // first — newest wins per account, lists unioned, session
+      // tombstones respected — so no window ever overwrites another
+      // window's lock/unlock, progress, profile or AD-seen change.
+      if (currentRaw && lastDbRaw && currentRaw !== lastDbRaw) {
+        try {
+          var fresh = JSON.parse(currentRaw);
+          if (fresh && fresh.accounts) mergeDbInto(db, fresh);
+        } catch (e) {}
+      }
+      pruneSessionTombstones(db);
+      var raw = JSON.stringify(db);
+      if (raw === currentRaw) { lastDbRaw = raw; return; }
+      localStorage.setItem(DB_KEY, raw);
+      lastDbRaw = raw;
+      // Instant same-browser sync: every other window/tab refreshes
+      // from the shared copy at once (BroadcastChannel + storage).
+      broadcastLive("db", { hash: hashStr(raw) });
     } catch (e) {}
+  }
+  function killSession(db, token) {
+    if (!token) return;
+    if (!db.sessionDeleted) db.sessionDeleted = {};
+    db.sessionDeleted[hashStr(String(token))] = Date.now();
+    if (db.sessions) delete db.sessions[token];
+  }
+  function killSessionsFor(db, email, exceptToken) {
+    email = String(email || "").toLowerCase();
+    Object.keys(db.sessions || {}).forEach(function (t) {
+      if (db.sessions[t].email === email && t !== exceptToken) killSession(db, t);
+    });
+  }
+  function pruneSessionTombstones(db) {
+    if (!db.sessionDeleted) return;
+    var cutoff = Date.now() - TTL;
+    Object.keys(db.sessionDeleted).forEach(function (k) {
+      if ((db.sessionDeleted[k] || 0) < cutoff) delete db.sessionDeleted[k];
+    });
   }
   function hex(buf) {
     return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
@@ -1074,7 +1194,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   function requireAccount(db, token) {
     var s = token && db.sessions[token];
-    if (!s || s.exp < Date.now()) { if (s) delete db.sessions[token]; throw new Error("Please sign in again."); }
+    if (token && db.sessionDeleted && db.sessionDeleted[hashStr(String(token))]) s = null;
+    if (!s || s.exp < Date.now()) { if (s) killSession(db, token); throw new Error("Please sign in again."); }
     var a = find(db, s.email);
     if (!a) throw new Error("Please sign in again.");
     if (a.blocked && a.role !== "admin") throw new Error(BLOCKED);
@@ -1183,6 +1304,107 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     } catch (e) {}
     try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
   }
+  // ---- Live sync: every window, every browser, every moment ----
+  // Same browser: BroadcastChannel + storage events refresh every
+  // other window instantly when the shared DB or a student's extras
+  // (notes/chats/mock) change — admin panel and student account side
+  // by side, each with its own per-window session (see head script).
+  // Different browsers/APK: the leader window for each account runs
+  // a 2-second live check against Firebase (student: lock/AD/files +
+  // own admin override + own sync index; admin: changed student
+  // registry entries + presence + other-admin state) and broadcasts
+  // the merged result to its sibling windows. One leader per account
+  // per browser keeps the checks cheap; pushes debounce at 600ms
+  // (student) / 300ms (admin) so a change is in Firebase in about a
+  // second and on every other screen within about two.
+  var liveTabId = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  var liveChannel = null;
+  var liveRefreshTimer = null;
+  function broadcastLive(kind, detail) {
+    var msg = { kind: kind, tab: liveTabId, at: Date.now(), detail: detail || {} };
+    try { if (liveChannel) liveChannel.postMessage(msg); } catch (e) {}
+    try { localStorage.setItem("reduog-live-ping-v1", JSON.stringify(msg)); } catch (e) {}
+  }
+  function broadcastExtras(key, value) {
+    try {
+      window.dispatchEvent(new CustomEvent("reduog-live-extras",
+        { detail: { key: key, newValue: value == null ? null : String(value) } }));
+    } catch (e) {}
+    broadcastLive("extras", { key: key });
+  }
+  function refreshUiSoon() {
+    if (liveRefreshTimer) return;
+    liveRefreshTimer = setTimeout(function () {
+      liveRefreshTimer = null;
+      refreshUi();
+      try { updateAdminCloudBanner(); } catch (e) {}
+    }, 60);
+  }
+  function handleLiveMessage(msg) {
+    try {
+      if (!msg || msg.tab === liveTabId) return;
+      if (msg.kind !== "db" && msg.kind !== "extras") return;
+      // The shared copy already holds the exact new state; refetch
+      // this window's screens from it in place — no reload, and this
+      // window's own account/session is never touched.
+      var email = currentSessionEmail();
+      if (email && email !== ADMIN_EMAIL) {
+        var a = find(load(), email);
+        if (a) { try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {} }
+        checkLocalAnnouncements(email).catch(function () {});
+      }
+      refreshUiSoon();
+    } catch (e) {}
+  }
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      liveChannel = new BroadcastChannel("reduog-live-v1");
+      liveChannel.onmessage = function (ev) { handleLiveMessage(ev.data); };
+    }
+  } catch (e) {}
+  try {
+    window.addEventListener("storage", function (ev) {
+      try {
+        if (!ev.key) { refreshUiSoon(); return; }
+        if (ev.key === "reduog-live-ping-v1") {
+          handleLiveMessage(JSON.parse(ev.newValue || "null"));
+        } else if (ev.key === DB_KEY ||
+            ev.key.indexOf("reduog-buro-chats-v1:") === 0 ||
+            ev.key.indexOf("study-notes-") === 0 ||
+            ev.key.indexOf("reduog-mock-history-v1:") === 0 ||
+            ev.key.indexOf("reduog-mock-progress-v1:") === 0 ||
+            ev.key.indexOf("reduog-exams-ui-v1:") === 0) {
+          handleLiveMessage({ kind: ev.key === DB_KEY ? "db" : "extras", tab: "storage" });
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+  // One live-check leader per account per browser: sibling windows
+  // receive the leader's merged result by broadcast instead of each
+  // polling Firebase. The lease is short, so closing/hiding the
+  // leader hands over within seconds.
+  function liveLeader(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return false;
+    var key = "reduog-live-leader-v1:" + email;
+    try {
+      var cur = JSON.parse(localStorage.getItem(key) || "null");
+      var now = Date.now();
+      if (cur && cur.tab !== liveTabId && cur.exp > now) return false;
+      localStorage.setItem(key, JSON.stringify({ tab: liveTabId, exp: now + 3500 }));
+      var check = JSON.parse(localStorage.getItem(key) || "null");
+      return !!(check && check.tab === liveTabId);
+    } catch (e) { return true; }
+  }
+  function releaseLiveLeader(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return;
+    var key = "reduog-live-leader-v1:" + email;
+    try {
+      var cur = JSON.parse(localStorage.getItem(key) || "null");
+      if (cur && cur.tab === liveTabId) localStorage.removeItem(key);
+    } catch (e) {}
+  }
   // Run cloud work after the current action has saved + returned, so
   // sign-in / first paint never wait on Firebase or Firestore.
   function background(fn) {
@@ -1229,8 +1451,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   var rawSetItem = null, rawRemoveItem = null;
   try {
-    rawSetItem = localStorage.setItem.bind(localStorage);
-    rawRemoveItem = localStorage.removeItem.bind(localStorage);
+    rawSetItem = Storage.prototype.setItem;
+    rawRemoveItem = Storage.prototype.removeItem;
   } catch (e) {}
 
   function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -1365,23 +1587,64 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return "https://firestore.googleapis.com/v1/projects/" + FB_PROJECT +
       "/databases/(default)/documents/" + path;
   }
+  function parseFsDoc(doc) {
+    var fields = (doc && doc.fields) || {};
+    var text = "";
+    if (fields.data && fields.data.stringValue) text = fields.data.stringValue;
+    else for (var i = 0; fields["data" + i] && fields["data" + i].stringValue != null; i++) text += fields["data" + i].stringValue;
+    var out = { name: (doc && doc.name) || "",
+      updatedAt: fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0 };
+    if (!text) { out.missing = true; return out; }
+    try { out.data = JSON.parse(text); } catch (e) { out.missing = true; }
+    return out;
+  }
   async function fsGet(path, sess, retried) {
     try {
       var res = await timedFetch(fsUrl(path), { headers: { authorization: "Bearer " + sess.idToken } });
       if (res.status === 404) return { missing: true };
       if (!res.ok) return { denied: true, status: res.status };
       var doc = await res.json().catch(function () { return {}; });
-      var fields = doc.fields || {};
-      var text = "";
-      if (fields.data && fields.data.stringValue) text = fields.data.stringValue;
-      else for (var i = 0; fields["data" + i] && fields["data" + i].stringValue != null; i++) text += fields["data" + i].stringValue;
-      if (!text) return { missing: true };
-      return { data: JSON.parse(text),
-        updatedAt: fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0 };
+      return parseFsDoc(doc);
     } catch (e) {
       if (!retried) return fsGet(path, sess, true);
       return { denied: true, offline: true };
     }
+  }
+  // Tiny change check: fetch only the updatedAt field of a document.
+  async function fsGetUpdatedAt(path, sess) {
+    try {
+      var res = await timedFetch(fsUrl(path) + "?mask.fieldPaths=updatedAt",
+        { headers: { authorization: "Bearer " + sess.idToken } });
+      if (!res.ok) return null;
+      var doc = await res.json().catch(function () { return {}; });
+      var fields = doc.fields || {};
+      return fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0;
+    } catch (e) { return null; }
+  }
+  // Only documents changed since a watermark (admin live check), so
+  // the panel follows every student's progress/profile/AD-seen in
+  // seconds without re-reading every account. Returns null when the
+  // rules/query deny it — the periodic full pull still covers it.
+  async function fsQueryChanged(collectionId, sess, sinceMs, collectionGroup) {
+    try {
+      var url = "https://firestore.googleapis.com/v1/projects/" + FB_PROJECT +
+        "/databases/(default)/documents:runQuery";
+      var body = { structuredQuery: {
+        from: [{ collectionId: collectionId, allDescendants: !!collectionGroup }],
+        where: { fieldFilter: { field: { fieldPath: "updatedAt" },
+          op: "GREATER_THAN", value: { integerValue: String(Math.max(0, sinceMs || 0)) } } },
+        orderBy: [{ field: { fieldPath: "updatedAt" }, direction: "ASCENDING" }],
+        limit: 100
+      } };
+      var res = await timedFetch(url, { method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
+        body: JSON.stringify(body) });
+      if (!res.ok) return null;
+      var rows = await res.json().catch(function () { return []; });
+      if (!Array.isArray(rows)) return null;
+      return rows.filter(function (r) { return r && r.document; })
+        .map(function (r) { return parseFsDoc(r.document); });
+    } catch (e) { return null; }
   }
   async function fsPatch(path, sess, obj, updatedAt, keepalive, retried) {
     var text = JSON.stringify(obj);
@@ -1569,12 +1832,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   function writeExtras(email, extras) {
     var k = extrasKeys(email);
-    if (extras.chats) lsSet(k.chats, JSON.stringify(extras.chats.slice(0, 60)));
-    if (extras.notes) lsSet(k.notes, JSON.stringify(extras.notes));
-    if (extras.mockHistory) lsSet(k.mockHistory, JSON.stringify(extras.mockHistory.slice(0, 50)));
-    if (extras.mockProgress) lsSet(k.mockProgress, JSON.stringify(extras.mockProgress));
-    else lsRemove(k.mockProgress);
-    if (extras.examsUi) lsSet(k.examsUi, JSON.stringify(extras.examsUi));
+    function put(key, value) {
+      var raw = value == null ? null : JSON.stringify(value);
+      if (lsGet(key) === raw) return;
+      if (raw == null) lsRemove(key); else lsSet(key, raw);
+      broadcastExtras(key, raw);
+    }
+    if (extras.chats) put(k.chats, extras.chats.slice(0, 60));
+    if (extras.notes) put(k.notes, extras.notes);
+    if (extras.mockHistory) put(k.mockHistory, extras.mockHistory.slice(0, 50));
+    put(k.mockProgress, extras.mockProgress || null);
+    if (extras.examsUi) put(k.examsUi, extras.examsUi);
   }
 
   // Merge one db copy into another without losing either side. Used when
@@ -1602,12 +1870,16 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     target.accounts = target.accounts.filter(function (a) {
       return !(overrides[a.email] && overrides[a.email].deleted);
     });
+    target.sessionDeleted = mergeDeleted(target.sessionDeleted || {}, source.sessionDeleted || {});
     Object.keys(source.sessions || {}).forEach(function (t) {
-      if (!target.sessions[t]) target.sessions[t] = source.sessions[t];
+      if (!target.sessions[t] && !target.sessionDeleted[hashStr(String(t))]) {
+        target.sessions[t] = source.sessions[t];
+      }
     });
     Object.keys(target.sessions).forEach(function (t) {
       var email = target.sessions[t].email;
-      if (overrides[email] && overrides[email].deleted) delete target.sessions[t];
+      if ((overrides[email] && overrides[email].deleted) ||
+          target.sessionDeleted[hashStr(String(t))]) killSession(target, t);
     });
     target.fileDeleted = mergeDeleted(target.fileDeleted || {}, source.fileDeleted || {});
     (source.files || []).forEach(function (f) {
@@ -1703,6 +1975,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       chatsAt: Math.max(meta.chats || 0, 1), notesAt: Math.max(meta.notes || 0, 1),
       mockAt: Math.max(meta.mockHistory || 0, meta.mockProgress || 0, 1), now: now };
   }
+  function livePayloadFor(docs) {
+    return { hashes: {
+        account: hashStr(JSON.stringify(docs.account)),
+        chats: hashStr(JSON.stringify(docs.chats)),
+        notes: hashStr(JSON.stringify(docs.notes)),
+        mock: hashStr(JSON.stringify(docs.mock)) },
+      accountAt: docs.accountAt, chatsAt: docs.chatsAt,
+      notesAt: docs.notesAt, mockAt: docs.mockAt };
+  }
+  function liveSeenKey(email) { return "reduog-live-seen-v1:" + email; }
+  function markLiveSeen(email, docs) {
+    try { lsSet(liveSeenKey(email), hashStr(JSON.stringify(livePayloadFor(docs)))); } catch (e) {}
+  }
   async function studentPush(email, keepalive) {
     email = String(email || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL) return false;
@@ -1741,11 +2026,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Batch: write only documents whose content actually changed
     // since the last successful push (per-doc hashes in memory).
     st.docHashes = st.docHashes || {};
+    // Tiny live index: the same account on another browser/APK polls
+    // only this document every few seconds and pulls the full parts
+    // the moment any hash changes — progress, profile/settings,
+    // notes, chats and mock stay exact everywhere.
+    var livePayload = livePayloadFor(docs);
     var docJobs = [
       ["account", base + "account", docs.account, Math.max(docs.accountAt, docs.now)],
       ["chats", base + "chats", docs.chats, Math.max(docs.chatsAt, docs.now)],
       ["notes", base + "notes", docs.notes, Math.max(docs.notesAt, docs.now)],
-      ["mock", base + "mock", docs.mock, Math.max(docs.mockAt, docs.now)]
+      ["mock", base + "mock", docs.mock, Math.max(docs.mockAt, docs.now)],
+      ["live", base + "live", livePayload, docs.now]
     ];
     var jobs = [], jobKeys = [];
     docJobs.forEach(function (j) {
@@ -1776,6 +2067,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       st.pushedHash = hash;
       var meta = metaFor(email); meta.lastPush = Date.now(); saveMeta(email, meta);
       clearPendingSync(email, pushStartedAt);
+      markLiveSeen(email, docs);
       await registryMirror(email, sess, docs);
     }
     return ok;
@@ -1801,7 +2093,6 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var hash = hashStr(JSON.stringify(fitted));
       var meta = metaFor(email);
       if (meta.registryHash === hash) return true;
-      if (meta.registryAt && Date.now() - meta.registryAt < 30000) return false;
       meta.registryAt = Date.now(); saveMeta(email, meta);
       var ok = await fsPatch("reduogRegistry/" + encodeURIComponent(sess.uid), sess,
         fitted, Date.now());
@@ -1819,11 +2110,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     db = load();
     var snapshotRaw = lsGet(DB_KEY);
     var a = find(db, email);
-    var ovDoc = await fsGet("reduogAdmin/overrides/" + encodeURIComponent(email), sess);
+    var ovDoc = await fsGet(overrideDocPath(email), sess);
     if (a && ovDoc.data && ovDoc.data.override) {
       await applyOverride(db, a, ovDoc.data.override);
     }
     var filesDoc = await fsGet("reduogAdmin/files", sess);
+    if (a && filesDoc.data) {
+      var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
+      if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
+        a.unlockAll = lockEntry.unlockAll;
+        a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
+      }
+    }
     if (filesDoc.data && filesDoc.data.filesMeta && filesDoc.data.filesMeta.length) {
       if (filesDoc.data.fileDeleted) {
         db.fileDeleted = mergeDeleted(db.fileDeleted || {}, filesDoc.data.fileDeleted);
@@ -1853,9 +2151,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (ov.resetAt && ov.resetAt > (a.passwordUpdatedAt || 0)) {
       await setPassword(a, "123456");
       a.passwordUpdatedAt = ov.resetAt;
-      Object.keys(db.sessions).forEach(function (t) {
-        if (db.sessions[t].email === a.email) delete db.sessions[t];
-      });
+      killSessionsFor(db, a.email);
     }
   }
   function scheduleStudentPush(email) {
@@ -1865,7 +2161,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     clearTimeout(pushTimers[email]);
     pushTimers[email] = setTimeout(function () {
       studentPush(email).catch(function () {});
-    }, 4000);
+    }, 600);
   }
   // Pull once per page load (sign-in / refresh), merge, then push the merge.
   async function ensureStudentSync(db, email, force) {
@@ -1929,7 +2225,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         cur = find(load(), email);
         if (cur && confirmedStream(cur)) return cur;
       }
-      var ov = await fsGet("reduogAdmin/overrides/" + encodeURIComponent(email), sess);
+      var ov = await fsGet(overrideDocPath(email), sess);
       if (ov.data && ov.data.override) {
         var db3 = load(); var a3 = find(db3, email);
         if (a3) { await applyOverride(db3, a3, ov.data.override); ensureProfile(a3); save(db3); }
@@ -1988,26 +2284,72 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     all[email] = cur;
     return cur;
   }
-  // Publish ONE student's override (unlock/lock) to the doc their
-  // phone reads live, immediately and in tap order. Each run re-reads
-  // the latest saved override at write time, so a slow earlier write
-  // can never land after — and undo — a newer Lock back / Unlock all.
+  // Publish the unlock/lock state to the doc the student's phone
+  // reads live, immediately and in tap order. Each run re-reads the
+  // latest saved state at write time, so a slow earlier write can
+  // never land after — and undo — a newer Lock back / Unlock all.
+  // The old per-student override doc (reduogAdmin/overrides/{email})
+  // never worked live, verified against Firebase 2026-12-16: the
+  // admin write is rejected (400 INVALID_ARGUMENT — document name
+  // with the email) and the student read is denied (403), so a tap
+  // flipped only the admin's own screen. Lock state therefore rides
+  // in reduogAdmin/files (unlockStates), the student-readable doc
+  // announcements already use: student read verified 200.
   var overridePublishChains = {};
+  // One student-readable document per student, keyed by the email
+  // hash (never the email itself): lock/unlock, block/unban, profile
+  // edits, password reset and delete reach that student's every
+  // window/browser/APK on the 2-second live check. The old path
+  // reduogAdmin/overrides/{email} was not a valid document path.
+  function overrideDocPath(email) {
+    return "reduogAdmin/override-" + unlockKey(email);
+  }
+  async function publishOverrideDoc(db, email, sess) {
+    var ov = adminOverrides(db)[email];
+    if (!ov || !sess) return true;
+    var hash = hashStr(JSON.stringify(ov));
+    var published = lsJSON("reduog-override-published-v1", {});
+    if (published[email] === hash) return true;
+    var ok = await fsPatch(overrideDocPath(email), sess,
+      { override: ov }, Math.max(Date.now(), ov.updatedAt || 0));
+    if (ok) {
+      published = lsJSON("reduog-override-published-v1", {});
+      published[email] = hash;
+      lsSet("reduog-override-published-v1", JSON.stringify(published));
+    }
+    return ok;
+  }
+  async function publishChangedOverrides(db, sess) {
+    var emails = Object.keys(adminOverrides(db));
+    if (!emails.length) return true;
+    var results = await mapBatch(emails, 5, function (email) {
+      return publishOverrideDoc(db, email, sess).catch(function () { return false; });
+    });
+    return results.every(Boolean);
+  }
   function publishOverrideNow(email) {
     email = String(email || "").toLowerCase();
     if (!email) return Promise.resolve(false);
     var run = async function () {
       var sess = await fbSessionFor(ADMIN_EMAIL, true);
-      if (!sess) return false;
-      var ov = adminOverrides(load())[email];
-      if (!ov) return false;
-      return fsPatch("reduogAdmin/overrides/" + encodeURIComponent(email), sess,
-        { override: ov }, Date.now()).catch(function () { return false; });
+      if (!sess) { scheduleAdminPush(); return false; }
+      var db = load();
+      var results = await Promise.all([
+        publishAnnouncements(db, sess).catch(function () { return false; }),
+        publishOverrideDoc(db, email, sess).catch(function () { return false; })
+      ]);
+      var ok = results.every(Boolean);
+      if (!ok) scheduleAdminPush();
+      return ok;
     };
     var prev = overridePublishChains[email] || Promise.resolve();
     var next = prev.then(run, run);
     overridePublishChains[email] = next;
     return next;
+  }
+  function queueOverridePublish(email) {
+    var target = String(email || "").toLowerCase();
+    setTimeout(function () { publishOverrideNow(target).catch(function () {}); }, 0);
   }
   function registrySnapshot(a, db) {
     var snap = accountSnapshot(a);
@@ -2069,17 +2411,58 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); })
       .map(annStudentMeta);
   }
+  function unlockKey(email) { return hashStr("unlock:" + String(email || "").toLowerCase()); }
+  function unlockEntryFor(states, email) {
+    var entry = states && states[unlockKey(email)];
+    return entry && typeof entry.unlockAll === "boolean" ? entry : null;
+  }
+  // Every student's exact lock state, newest tap wins. Keyed by a
+  // hash of the email: a student reads only their own entry and the
+  // shared doc never lists student emails.
+  function unlockStatesPayload(db) {
+    var out = {};
+    var ovs = adminOverrides(db);
+    Object.keys(ovs).forEach(function (email) {
+      var ov = ovs[email];
+      if (ov && typeof ov.unlockAll === "boolean") {
+        out[unlockKey(email)] = { unlockAll: ov.unlockAll, unlockAllAt: ov.unlockAllAt || 0 };
+      }
+    });
+    (db.accounts || []).forEach(function (a) {
+      if (a.role === "admin" || !(a.unlockAllAt > 0)) return;
+      var k = unlockKey(a.email);
+      if (!out[k] || (a.unlockAllAt || 0) > (out[k].unlockAllAt || 0)) {
+        out[k] = { unlockAll: !!a.unlockAll, unlockAllAt: a.unlockAllAt || 0 };
+      }
+    });
+    return out;
+  }
   function annFilesPayload(db) {
     var filesMeta = db.files.map(function (f) {
       return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
         fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
     });
     return { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {},
-      nextFileId: db.nextFileId || 1, announcements: annActiveMeta(db) };
+      nextFileId: db.nextFileId || 1, announcements: annActiveMeta(db),
+      unlockStates: unlockStatesPayload(db) };
   }
   async function publishAnnouncements(db, sess) {
     if (!sess) return false;
-    return fsPatch("reduogAdmin/files", sess, annFilesPayload(db), Date.now());
+    var payload = annFilesPayload(db);
+    // A stale admin device must never wipe lock states it has not
+    // pulled yet: merge the published states back in, newest tap
+    // (unlockAllAt) winning per student.
+    try {
+      var existing = await fsGet("reduogAdmin/files", sess);
+      var prev = existing.data && existing.data.unlockStates;
+      if (prev) Object.keys(prev).forEach(function (k) {
+        var cur = payload.unlockStates[k];
+        if (!cur || (prev[k].unlockAllAt || 0) > (cur.unlockAllAt || 0)) {
+          payload.unlockStates[k] = prev[k];
+        }
+      });
+    } catch (e) {}
+    return fsPatch("reduogAdmin/files", sess, payload, Date.now());
   }
   function annChunks(dataBase64) {
     var out = [];
@@ -2197,29 +2580,39 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       return a;
     } catch (e) { return null; }
   }
-  async function checkAnnouncements(email, force) {
-    email = String(email || "").toLowerCase();
-    if (!email || email === ADMIN_EMAIL || annState.checking || annState.showing) return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  async function queueAnnouncements(email, sess, list) {
+    if (annState.showing || !Array.isArray(list)) return;
+    var a = validStudentSession(email);
+    if (!a) return;
+    annState.queue = list
+      .filter(function (ann) { return annEligibleFor(a, ann) && !annHasSeen(a, email, ann.id); })
+      .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); });
+    if (annState.queue.length) await showNextAnnouncement(email, sess);
+  }
+  function localActiveAnnouncements() {
+    return announcementsOf(load())
+      .filter(function (a) { return a.status === "active" && a.publishedAt; })
+      .map(function (a) {
+        var meta = annStudentMeta(a);
+        meta._local = true;
+        return meta;
+      });
+  }
+  // Same-browser AD: the admin window and this student window share
+  // the on-device copy, so a just-sent announcement shows here at
+  // once — the cloud copy still delivers it to every other browser.
+  async function checkLocalAnnouncements(email) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL || annState.showing) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    if (!force && Date.now() - annState.lastCheckAt < 25000) return;
-    annState.checking = true;
-    annState.lastCheckAt = Date.now();
-    try {
-      var a = validStudentSession(email);
-      if (!a) return;
-      var sess = await fbSessionFor(email, false);
-      if (!sess) return;
-      var list = await fetchActiveAnnouncements(sess);
-      if (!list) return;
-      a = validStudentSession(email);
-      if (!a) return;
-      annState.queue = list
-        .filter(function (ann) { return annEligibleFor(a, ann) && !annHasSeen(a, email, ann.id); })
-        .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); });
-      if (annState.queue.length) await showNextAnnouncement(email, sess);
-    } catch (e) {
-    } finally { annState.checking = false; }
+    if (!liveLeader(email)) return;
+    var list = localActiveAnnouncements();
+    if (!list.length) return;
+    var sess = await fbSessionFor(email, false).catch(function () { return null; });
+    await queueAnnouncements(email, sess, list);
+  }
+  async function checkAnnouncements(email, force) {
+    return checkStudentLive(email, force);
   }
   function annEl(tag, css, text) {
     var el = document.createElement(tag);
@@ -2240,7 +2633,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Re-check the active list right before showing: if the admin
     // expired it while this student was offline / queued, a student
     // who has not seen it must never receive it.
-    var fresh = await fetchActiveAnnouncements(sess).catch(function () { return null; });
+    var fresh = ann._local
+      ? localActiveAnnouncements()
+      : await fetchActiveAnnouncements(sess).catch(function () { return null; });
     if (!fresh) {
       annState.queue.unshift(ann);
       annState.showing = false;
@@ -2256,7 +2651,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // 8 seconds are the announcement itself, not a loading spinner.
     var mediaUrl = "", blobUrl = "", isPdf = ann.mimeType === "application/pdf";
     try {
-      if (ann.previewChunkCount) {
+      if (!sess) {
+        // Same-browser announcement before cloud sign-in finished:
+        // show the exact text now; the attachment follows the cloud
+        // copy on other devices.
+      } else if (ann.previewChunkCount) {
         var prev = await readAnnChunks(sess, ann, "-p", ann.previewChunkCount);
         if (prev == null) throw new Error("preview");
         mediaUrl = "data:" + (ann.previewMimeType || "image/jpeg") + ";base64," + prev;
@@ -2452,43 +2851,218 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // progress and every other field stay exactly as they are, and a
   // stale override older than the last applied one can never re-unlock
   // a student the admin already locked back.
-  var unlockLiveState = { checking: false, lastAt: 0 };
-  async function checkUnlockLive(email) {
+  var unlockLiveState = { checking: false, lastAt: 0, tick: 0, filesHash: "" };
+  async function checkStudentLive(email, force) {
     email = String(email || currentSessionEmail() || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL || unlockLiveState.checking) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    if (Date.now() - unlockLiveState.lastAt < 8000) return;
+    if (!force && Date.now() - unlockLiveState.lastAt < 1500) return;
+    if (!liveLeader(email)) return;
     unlockLiveState.checking = true;
     unlockLiveState.lastAt = Date.now();
+    unlockLiveState.tick++;
     try {
       if (!validStudentSession(email)) return;
       var sess = await fbSessionFor(email, false);
-      if (!sess) return;
-      var doc = await fsGet("reduogAdmin/overrides/" + encodeURIComponent(email), sess);
-      var ov = doc.data && doc.data.override;
-      if (!ov || typeof ov.unlockAll !== "boolean") return;
+      if (!sess) {
+        await checkLocalAnnouncements(email).catch(function () {});
+        return;
+      }
+      var wantLiveIndex = force || unlockLiveState.tick % 2 === 0;
+      var results = await Promise.all([
+        fsGet("reduogAdmin/files", sess),
+        fsGet(overrideDocPath(email), sess),
+        wantLiveIndex
+          ? fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/live", sess)
+          : Promise.resolve(null)
+      ]);
+      var filesDoc = results[0], ovDoc = results[1], liveDoc = results[2];
       var db = load();
       var snapshotRaw = lsGet(DB_KEY);
       var a = find(db, email);
       if (!a || a.role === "admin") return;
-      if ((ov.unlockAllAt || 0) < (a.unlockAllAt || 0)) return;
-      var changed = !!a.unlockAll !== ov.unlockAll;
-      var stampNewer = (ov.unlockAllAt || 0) > (a.unlockAllAt || 0);
-      if (!changed && !stampNewer) return;
-      a.unlockAll = ov.unlockAll;
-      a.unlockAllAt = Math.max(a.unlockAllAt || 0, ov.unlockAllAt || 0);
-      if (changed) a.syncUpdatedAt = Date.now();
-      saveMerged(db, snapshotRaw);
-      if (changed) {
-        try { window.__reduogUnlockAll = ov.unlockAll; } catch (e) {}
+      var before = JSON.stringify([a.unlockAll, a.unlockAllAt, a.blocked,
+        a.profileUpdatedAt, a.passwordUpdatedAt, db.files.map(function (f) { return f.id; })]);
+      // Admin override first (block/profile/reset/delete/unlock),
+      // then the shared lock state — newest unlockAllAt always wins,
+      // so the screen is exactly locked or exactly unlocked.
+      if (ovDoc.data && ovDoc.data.override) {
+        await applyOverride(db, a, ovDoc.data.override);
+      }
+      var annList = null;
+      if (filesDoc.data) {
+        var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
+        if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
+          a.unlockAll = lockEntry.unlockAll;
+          a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
+        }
+        annList = Array.isArray(filesDoc.data.announcements)
+          ? filesDoc.data.announcements : [];
+        var filesHash = hashStr(JSON.stringify(filesDoc.data.filesMeta || []) +
+          JSON.stringify(filesDoc.data.fileDeleted || {}));
+        if (filesHash !== unlockLiveState.filesHash) {
+          unlockLiveState.filesHash = filesHash;
+          if (filesDoc.data.fileDeleted) {
+            db.fileDeleted = mergeDeleted(db.fileDeleted || {}, filesDoc.data.fileDeleted);
+            db.files = db.files.filter(function (f) { return !db.fileDeleted[f.id]; });
+          }
+          if (filesDoc.data.filesMeta && filesDoc.data.filesMeta.length) {
+            await mergeAdminFiles(db, filesDoc.data.filesMeta, sess, "reduogAdmin/");
+          }
+        }
+      }
+      var after = JSON.stringify([a.unlockAll, a.unlockAllAt, a.blocked,
+        a.profileUpdatedAt, a.passwordUpdatedAt, db.files.map(function (f) { return f.id; })]);
+      if (before !== after) {
+        a.syncUpdatedAt = Date.now();
+        saveMerged(db, snapshotRaw);
+        try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
         refreshUi();
-        // Mirror the new lock state to the student's own cloud copy
-        // so the admin list and their other devices agree at once.
         scheduleStudentPush(email);
+      }
+      // AD: cloud active list merged with the same-browser copy.
+      var localList = localActiveAnnouncements();
+      var mergedAnn = (annList || []).slice();
+      localList.forEach(function (ann) {
+        if (!mergedAnn.some(function (x) { return x.id === ann.id; })) mergedAnn.push(ann);
+      });
+      if (mergedAnn.length) await queueAnnouncements(email, sess, mergedAnn);
+      // Own account changed on another browser/APK (progress,
+      // profile/settings, notes, chats, mock): pull + merge exact.
+      if (liveDoc && liveDoc.data && liveDoc.data.hashes) {
+        var liveHash = hashStr(JSON.stringify(liveDoc.data));
+        var seenHash = lsGet(liveSeenKey(email));
+        if (seenHash !== liveHash) {
+          lsSet(liveSeenKey(email), liveHash);
+          var meta = metaFor(email);
+          if (seenHash || (liveDoc.updatedAt || 0) > (meta.lastPull || 0) + 2000) {
+            await ensureStudentSync(load(), email, true).catch(function () {});
+            refreshUi();
+          }
+        }
       }
     } catch (e) {
     } finally { unlockLiveState.checking = false; }
+  }
+  async function checkUnlockLive(email) {
+    return checkStudentLive(email, false);
+  }
+
+  var adminLiveState = { checking: false, lastAt: 0, tick: 0,
+    registryWatermark: 0, registryHashes: {},
+    presenceWatermark: 0, presenceHashes: {} };
+  async function checkAdminLive(force) {
+    if (adminLiveState.checking) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (currentSessionEmail() !== ADMIN_EMAIL) return;
+    if (!force && Date.now() - adminLiveState.lastAt < 1500) return;
+    if (!liveLeader(ADMIN_EMAIL)) return;
+    adminLiveState.checking = true;
+    adminLiveState.lastAt = Date.now();
+    adminLiveState.tick++;
+    try {
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) return;
+      var wantPresence = force || adminLiveState.tick % 5 === 0;
+      var wantAdminDoc = force || adminLiveState.tick % 2 === 0;
+      var results = await Promise.all([
+        fsQueryChanged("reduogRegistry", sess,
+          Math.max(0, adminLiveState.registryWatermark - 30000), false),
+        wantPresence
+          ? fsQueryChanged("sync", sess,
+              Math.max(0, adminLiveState.presenceWatermark - 30000), true)
+          : Promise.resolve(null),
+        wantAdminDoc
+          ? fsGetUpdatedAt("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess)
+          : Promise.resolve(null)
+      ]);
+      var registryDocs = results[0], presenceDocs = results[1], adminDocAt = results[2];
+      var db = load();
+      var snapshotRaw = lsGet(DB_KEY);
+      var changed = false;
+      if (registryDocs) {
+        registryDocs.forEach(function (doc) {
+          var snap = doc.data && doc.data.account;
+          if (!snap || !snap.email) return;
+          var email = String(snap.email).toLowerCase();
+          if (email === ADMIN_EMAIL) return;
+          adminLiveState.registryWatermark = Math.max(
+            adminLiveState.registryWatermark,
+            Math.min(doc.updatedAt || 0, Date.now() + 5000));
+          var hash = hashStr(JSON.stringify(doc.data));
+          if (adminLiveState.registryHashes[email] === hash) return;
+          adminLiveState.registryHashes[email] = hash;
+          var a = find(db, email);
+          if (!a) { a = newAccount(email, snap.provider || "firebase"); db.accounts.push(a); }
+          mergeAccount(a, snap, snap.syncUpdatedAt || doc.updatedAt || 0);
+          if (snap.mockHistory && snap.mockHistory.length) {
+            var extras = readExtras(email);
+            var mergedHistory = unionBy(extras.mockHistory, snap.mockHistory, function (x) {
+              return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+            }, 50);
+            if (JSON.stringify(mergedHistory) !== JSON.stringify(extras.mockHistory)) {
+              extras.mockHistory = mergedHistory;
+              writeExtras(email, extras);
+            }
+          }
+          changed = true;
+        });
+      }
+      if (presenceDocs) {
+        presenceDocs.forEach(function (doc) {
+          if (!doc.data || !doc.data.email) return;
+          if (String(doc.name || "").slice(-14) !== "/sync/presence") return;
+          var email = String(doc.data.email).toLowerCase();
+          adminLiveState.presenceWatermark = Math.max(
+            adminLiveState.presenceWatermark,
+            Math.min(doc.updatedAt || 0, Date.now() + 5000));
+          var hash = hashStr(JSON.stringify(doc.data));
+          if (adminLiveState.presenceHashes[email] === hash) return;
+          adminLiveState.presenceHashes[email] = hash;
+          var a = find(db, email);
+          if (!a) return;
+          var lastSeen = Math.max(a.lastSeenAt || 0, doc.data.lastSeenAt || 0);
+          var onlineUntil = doc.data.onlineUntil || 0;
+          if (lastSeen !== (a.lastSeenAt || 0) || onlineUntil !== (a.onlineUntil || 0)) {
+            a.lastSeenAt = lastSeen;
+            a.onlineUntil = onlineUntil;
+            changed = true;
+          }
+        });
+      }
+      if (changed) {
+        // Admin overrides stay exact over student mirrors: a stale
+        // mirror can never undo lock/block/profile/delete.
+        var ovs = adminOverrides(db);
+        for (var email2 in ovs) {
+          var target = find(db, email2);
+          if (!target) continue;
+          if (ovs[email2].deleted) {
+            db.accounts = db.accounts.filter(function (x) { return x.email !== email2; });
+            killSessionsFor(db, email2);
+          } else {
+            await applyOverride(db, target, ovs[email2]);
+          }
+        }
+        saveMerged(db, snapshotRaw);
+        refreshUi();
+      }
+      // Another admin browser changed state (lock/AD/files/users):
+      // pull the full admin state and broadcast it to sibling windows.
+      if (adminDocAt) {
+        if (!adminSync.adminDocUpdatedAt) {
+          adminSync.adminDocUpdatedAt = adminDocAt;
+        } else if (adminDocAt > adminSync.adminDocUpdatedAt + 1000 &&
+            Date.now() - (adminSync.lastPushAt || 0) > 3000) {
+          adminSync.adminDocUpdatedAt = adminDocAt;
+          await ensureAdminSync(load(), true).catch(function () {});
+          refreshUi();
+        }
+      }
+    } catch (e) {
+    } finally { adminLiveState.checking = false; }
   }
 
   // Pull EVERY signed-up account into the admin view: the admin's own
@@ -2503,11 +3077,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (!sess) { cloudStatus.adminAuth = false; updateAdminCloudBanner(); return false; }
     cloudStatus.adminAuth = true;
     var doc = await fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess);
+    if (doc.updatedAt) adminSync.adminDocUpdatedAt = doc.updatedAt;
     var state = doc.data || {};
     var registry = clone(state.registry || {});
     var overrides = state.overrides || {};
     function take(snap, updatedAt) {
       if (!snap || !snap.email) return;
+      if (updatedAt) {
+        adminLiveState.registryWatermark = Math.max(
+          adminLiveState.registryWatermark,
+          Math.min(updatedAt, Date.now() + 5000));
+      }
       var email = String(snap.email).toLowerCase();
       if (email === ADMIN_EMAIL) return;
       snap.email = email;
@@ -2637,9 +3217,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!target) continue;
       if (localOverrides[email2].deleted) {
         db.accounts = db.accounts.filter(function (x) { return x.email !== email2; });
-        Object.keys(db.sessions).forEach(function (t) {
-          if (db.sessions[t].email === email2) delete db.sessions[t];
-        });
+        killSessionsFor(db, email2);
       } else {
         await applyOverride(db, target, localOverrides[email2]);
       }
@@ -2699,41 +3277,39 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     ]);
     var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(",") +
       announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
-    // Student-readable override docs FIRST — before the big admin
-    // state, library files and announcements: unlock/lock (and
-    // block/reset/edit) is the one thing the student's phone reads
-    // live, so it must land even if the admin signs out or closes
-    // the app right after tapping it. Only their own override — the
-    // registry stays admin-only. Each write re-reads the LATEST
-    // override if one changed while this push was in flight, so an
-    // older push can never overwrite a newer Lock back / Unlock all.
-    var ovSnapshot = adminOverrides(load());
-    var ovGen = overrideGeneration;
-    var overridesHash = hashStr(JSON.stringify(ovSnapshot));
+    // Student-readable lock state FIRST — before the big admin
+    // state and library files: unlock/lock is the one thing the
+    // student's phone reads live, so it must land even if the admin
+    // signs out or closes the app right after tapping it. It rides
+    // in reduogAdmin/files (unlockStates, email-hashed keys); the
+    // old per-student override docs were rejected by Firebase on
+    // write (400) and denied to students on read (403) — verified
+    // live 2026-12-16 — so they are no longer written. The registry
+    // itself stays admin-only. publishAnnouncements re-reads the
+    // latest saved state and merges published states newest-first,
+    // so an older push can never overwrite a newer Lock back /
+    // Unlock all.
+    var overridesHash = hashStr(JSON.stringify(unlockStatesPayload(load())));
     var overridesOk = true;
     if (keepalive || adminSync.overridesPushedHash !== overridesHash) {
-      var overrideEmails = Object.keys(ovSnapshot);
-      for (var o = 0; o < overrideEmails.length; o++) {
-        if (overrideGeneration !== ovGen) {
-          ovSnapshot = adminOverrides(load());
-          ovGen = overrideGeneration;
-          overrideEmails = Object.keys(ovSnapshot);
-          if (o >= overrideEmails.length) break;
-        }
-        var latestOv = ovSnapshot[overrideEmails[o]];
-        if (!latestOv) continue;
-        var ovOk = await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
-          { override: latestOv }, Date.now(), keepalive).catch(function () { return false; });
-        if (!ovOk) overridesOk = false;
-      }
+      var publishResults = await Promise.all([
+        publishAnnouncements(load(), sess).catch(function () { return false; }),
+        publishChangedOverrides(load(), sess).catch(function () { return false; })
+      ]);
+      overridesOk = publishResults.every(Boolean);
       if (overridesOk) adminSync.overridesPushedHash = overridesHash;
     }
     // Skip the state write only when it is known pushed AND the
-    // override docs above are known pushed — a failed override
-    // write (e.g. Lock back) must retry, never be hidden by hashes.
+    // lock state above is known published — a failed publish (e.g.
+    // Lock back) must retry, never be hidden by hashes.
     if (!keepalive && adminSync.pushedHash === hash && overridesOk) return true;
+    var adminWriteAt = Date.now();
     var ok = await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/admin",
-      sess, state, Date.now(), keepalive);
+      sess, state, adminWriteAt, keepalive);
+    if (ok) {
+      adminSync.adminDocUpdatedAt = adminWriteAt;
+      adminSync.lastPushAt = Date.now();
+    }
     // Library file contents, one document per file (data URLs can be large).
     for (var i = 0; i < db.files.length; i++) {
       var f = db.files[i];
@@ -2747,6 +3323,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // library file list. The registry above stays in the admin-only
     // document and is never written to a student-readable path.
     var annPublished = await publishAnnouncements(db, sess).catch(function () { return false; });
+    if (annPublished) overridesOk = true;
     if (annPublished) {
       var changed = false;
       announcementsOf(db).forEach(function (a) {
@@ -2767,7 +3344,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   function scheduleAdminPush() {
     clearTimeout(pushTimers.__admin);
-    pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); }, 1200);
+    pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); }, 300);
   }
   async function ensureAdminSync(db, force) {
     if (adminSync.pulling) return adminSync.pulling;
@@ -2873,6 +3450,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         }
         saveMeta(m.email, meta);
         scheduleStudentPush(m.email);
+        broadcastExtras(key, newVal);
       } catch (e) {}
     }
     try {
@@ -2922,34 +3500,49 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") {
         flushSync();
+        releaseLiveLeader(currentSessionEmail());
         presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
       } else {
         var db = load();
         var token = lsGet("study-app-token");
         var sess = token && db.sessions[token];
-        if (sess && sess.email === ADMIN_EMAIL) ensureAdminSync(db, false);
-        else if (sess) {
+        if (sess && sess.email === ADMIN_EMAIL) {
+          ensureAdminSync(db, false);
+          checkAdminLive(true).catch(function () {});
+        } else if (sess) {
           syncStudentNow(sess.email, false);
           presenceHeartbeat(sess.email, true).catch(function () {});
-          checkAnnouncements(sess.email, true).catch(function () {});
-          checkUnlockLive(sess.email).catch(function () {});
+          checkStudentLive(sess.email, true).catch(function () {});
         }
       }
     });
     window.addEventListener("pagehide", function () {
       flushSync();
+      releaseLiveLeader(currentSessionEmail());
       presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
+    });
+    window.addEventListener("focus", function () {
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
+      else if (email) checkStudentLive(email, true).catch(function () {});
+    });
+    window.addEventListener("pageshow", function (ev) {
+      if (!ev.persisted) return;
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
+      else if (email) checkStudentLive(email, true).catch(function () {});
     });
     // Internet returned: pull + merge newest, then push every queued
     // offline change automatically (website and APK alike).
     window.addEventListener("online", function () {
       var email = currentSessionEmail();
-      if (email === ADMIN_EMAIL) ensureAdminSync(load(), true);
-      else if (email) {
+      if (email === ADMIN_EMAIL) {
+        ensureAdminSync(load(), true);
+        checkAdminLive(true).catch(function () {});
+      } else if (email) {
         syncStudentNow(email, true);
         presenceHeartbeat(email, true).catch(function () {});
-        checkAnnouncements(email, true).catch(function () {});
-        checkUnlockLive(email).catch(function () {});
+        checkStudentLive(email, true).catch(function () {});
       }
     });
     // Safety net: while work is queued and we are online, retry sync
@@ -2962,23 +3555,36 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           if (metaFor(email).pendingSync) syncStudentNow(email, false);
           if (document.visibilityState !== "hidden") {
             presenceHeartbeat(email, true).catch(function () {});
-            checkAnnouncements(email, false).catch(function () {});
-            checkUnlockLive(email).catch(function () {});
+            // Full-sync safety net (the 2-second live check is the
+            // fast path): catches anything a missed live index or a
+            // skewed device clock could delay.
+            var st = syncState[email] || {};
+            if (!st.lastSyncNowAt || Date.now() - st.lastSyncNowAt > 60000) {
+              syncStudentNow(email, true);
+            }
           }
+        } else if (email === ADMIN_EMAIL &&
+            document.visibilityState !== "hidden" &&
+            Date.now() - (cloudStatus.lastAdminPullAt || 0) > 180000) {
+          ensureAdminSync(load(), true);
         }
       } catch (e) {}
     }, 30000);
-    // Live unlock/lock: one tiny own-override read every 10 seconds
-    // while the app is open and visible, so Lock back / Unlock all
-    // shows on the student's screen without any reload.
+    // Live sync every 2 seconds while open and visible: student
+    // windows follow lock/unlock, AD, block/profile/reset and their
+    // own progress from other browsers; the admin panel follows
+    // every student's progress/profile/AD-seen and other-admin
+    // changes. One leader window per account per browser polls;
+    // sibling windows update instantly by broadcast.
     setInterval(function () {
       try {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         if (document.visibilityState === "hidden") return;
         var email = currentSessionEmail();
-        if (email && email !== ADMIN_EMAIL) checkUnlockLive(email).catch(function () {});
+        if (email === ADMIN_EMAIL) checkAdminLive(false).catch(function () {});
+        else if (email) checkStudentLive(email, false).catch(function () {});
       } catch (e) {}
-    }, 10000);
+    }, 2000);
   } catch (e) {}
 
 
@@ -4056,7 +4662,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           return withTimeout(studentPush(sess.email), 6000);
         });
       });
-      delete db.sessions[args.token];
+      killSession(db, args.token);
       return { ok: true };
     },
     changePassword: async function (db, args) {
@@ -4077,9 +4683,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!ok) throw new Error("Current password is not correct. Your password was not changed.");
       await setPassword(a, args.newPassword);
       a.passwordUpdatedAt = Date.now();
-      Object.keys(db.sessions).forEach(function (t) {
-        if (db.sessions[t].email === a.email && t !== args.token) delete db.sessions[t];
-      });
+      killSessionsFor(db, a.email, args.token);
       // Keep the Firebase password in step so the new password works on
       // every phone/browser (and the old one stops working everywhere).
       var fbSess = await fbSessionFor(a.email, false);
@@ -4311,8 +4915,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       a.blocked = !!args.blocked;
       a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
       recordOverride(db, a.email, { blocked: a.blocked, blockedAt: Date.now() });
-      if (a.blocked) Object.keys(db.sessions).forEach(function (t) { if (db.sessions[t].email === a.email) delete db.sessions[t]; });
+      if (a.blocked) killSessionsFor(db, a.email);
       scheduleAdminPush();
+      queueOverridePublish(a.email);
       return { ok: true, blocked: a.blocked };
     },
     adminSetUnlockAll: async function (db, args) {
@@ -4351,9 +4956,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       await setPassword(a, "123456");
       a.passwordUpdatedAt = Date.now();
       recordOverride(db, a.email, { resetAt: Date.now() });
-      Object.keys(db.sessions).forEach(function (t) { if (db.sessions[t].email === a.email) delete db.sessions[t]; });
+      killSessionsFor(db, a.email);
       log(a, "password_reset_by_admin", a.email);
       scheduleAdminPush();
+      queueOverridePublish(a.email);
       return { ok: true };
     },
     adminUpdateUser: async function (db, args) {
@@ -4370,6 +4976,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
       recordOverride(db, a.email, { kyc: clone(a.kyc) });
       scheduleAdminPush();
+      queueOverridePublish(a.email);
       return { ok: true };
     },
     adminDeleteUser: async function (db, args) {
@@ -4377,7 +4984,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       recordOverride(db, String(args.email).toLowerCase(), { deleted: true, deletedAt: Date.now() });
       db.accounts = db.accounts.filter(function (x) { return x.email !== String(args.email).toLowerCase(); });
       scheduleAdminPush();
-      Object.keys(db.sessions).forEach(function (t) { if (db.sessions[t].email === String(args.email).toLowerCase()) delete db.sessions[t]; });
+      killSessionsFor(db, String(args.email).toLowerCase());
+      queueOverridePublish(String(args.email).toLowerCase());
       return { ok: true };
     },
     listLibraryFiles: async function (db, args) {
@@ -4506,7 +5114,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             // Launch/reopen: silent background pull + push of any
             // queued offline work. No sync UI, ever. The live
             // unlock/lock check runs too, unthrottled by full sync.
-            checkUnlockLive(syncEmail).catch(function () {});
+            checkStudentLive(syncEmail, true).catch(function () {});
             return syncStudentNow(syncEmail, false);
           });
         }
@@ -4545,7 +5153,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.ffe5eacd.js",
+    core: "assets/core.live2201.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
