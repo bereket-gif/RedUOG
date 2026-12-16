@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.76fd3b85e7.js" />
+<link rel="preload" as="script" href="assets/core.fde68120.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -2996,7 +2996,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.76fd3b85e7.js",
+    core: "assets/core.fde68120.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
@@ -3012,6 +3012,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (name !== "core") { try { s.fetchPriority = name === "pdf" ? "low" : "auto"; } catch (e) {} }
       s.onload = function () {
         loaded[name] = true;
+        if (name === "study" || name === "mock") {
+          // Lessons/diagrams (study) or exam papers (mock) just landed:
+          // refresh the current screen in place so unit images and the
+          // Start/Continue buttons appear without leaving the page.
+          if (name === "study") window.__reduogStudyReady = true;
+          if (name === "mock") window.__reduogMockReady = true;
+          try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
+        }
         if (name === "pdf") {
           window.__reduogPdfReady = true;
           try { window.__reduogRealE6 = e6; } catch (e) {}
@@ -3024,6 +3032,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return loading[name];
   }
   window.__reduogLoadPdf = function () { return load("pdf"); };
+  window.__reduogLoadStudy = function () { return load("study"); };
   // Tiny inline note only if lessons/exams are genuinely still arriving
   // after a grace period (cached loads never show it); no loading page.
   function showPillLater() {
