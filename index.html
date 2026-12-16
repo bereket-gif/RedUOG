@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.17" />
+<meta name="reduog-build" content="2026-12-16.18" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.1ea17023.js" />
+<link rel="preload" as="script" href="assets/core.ffe5eacd.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -151,7 +151,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.17";
+  var BUILD = "2026-12-16.18";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -536,6 +536,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 .buro-new-text{position:absolute;right:1rem;bottom:5.75rem;z-index:30}
 @media (prefers-reduced-motion:reduce){.buro-dots span,.buro-caret{animation:none}}</style>
 <style>/* Mock exam utilities (not in the original bundle CSS) */.items-end{align-items:flex-end}.max-h-72{max-height:18rem}.tabular-nums{font-variant-numeric:tabular-nums}.bg-black\/50{background-color:rgb(0 0 0/.5)}.bg-\[\#FFF8E8\]{background-color:#FFF8E8}.\!px-4{padding-left:1rem!important;padding-right:1rem!important}.\!px-5{padding-left:1.25rem!important;padding-right:1.25rem!important}.\!py-2\.5{padding-top:.625rem!important;padding-bottom:.625rem!important}.\!py-3{padding-top:.75rem!important;padding-bottom:.75rem!important}@media (min-width:640px){.sm\:items-center{align-items:center}}</style>
+<style>/* Admin announcement / presence utilities (not in the original bundle CSS) */.bg-white\/5{background-color:rgb(255 255 255/.05)}.max-h-96{max-height:24rem}.object-contain{object-fit:contain}.object-cover{object-fit:cover}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}@media(min-width:640px){.sm\:flex-row{flex-direction:row}}@media(min-width:1280px){.xl\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}</style>
 </head>
 <body>
 <div data-generated-space-root=""><div id="reduog-splash"></div></div>
@@ -985,7 +986,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var db = JSON.parse(localStorage.getItem(DB_KEY) || "null");
       if (db && db.accounts) return db;
     } catch (e) {}
-    return { accounts: [], sessions: {}, files: [], nextFileId: 1 };
+    return { accounts: [], sessions: {}, files: [], nextFileId: 1, announcements: [] };
   }
   function save(db) {
     try {
@@ -1051,7 +1052,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function newAccount(email, provider, role) {
     return { email: email, provider: provider, role: role || "student", blocked: false, unlockAll: false, unlockAllAt: 0, createdAt: now(),
       salt: "", hash: "", kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
-      syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0 };
+      syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0,
+      lastSeenAt: 0, onlineUntil: 0, announcementSeen: {} };
   }
   function ensureProfile(a) {
     if (!a.profile && a.role !== "admin") a.profile = defaultProfile(a);
@@ -1109,6 +1111,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a),
       kyc: a.kyc, profile: a.profile, attempts: a.attempts.slice(0, 500), units: a.units,
       sessions: a.sessions, activity: a.activity.slice(0, 100),
+      lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
+      syncUpdatedAt: a.syncUpdatedAt || 0,
+      announcementSeen: clone(a.announcementSeen || {}),
       mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [] };
   }
 
@@ -1186,6 +1191,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         await withTimeout(fetchConfirmedStream(email), 25000);
       }
       await withTimeout(studentPush(email), 12000);
+      presenceHeartbeat(email, true).catch(function () {});
+      checkAnnouncements(email, true).catch(function () {});
     } else {
       // Offline / unreachable at login: queue it — the online, launch
       // and visibility handlers pull + push automatically later.
@@ -1430,7 +1437,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       attempts: clone(a.attempts || []), sessions: clone(a.sessions || []),
       units: clone(a.units || []), activity: clone(a.activity || []), studyResume: clone(a.studyResume || null),
       syncUpdatedAt: a.syncUpdatedAt || 0, profileUpdatedAt: a.profileUpdatedAt || 0,
-      passwordUpdatedAt: a.passwordUpdatedAt || 0 };
+      passwordUpdatedAt: a.passwordUpdatedAt || 0,
+      lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
+      announcementSeen: clone(a.announcementSeen || {}) };
   }
   function unionBy(local, cloud, keyFn, cap) {
     var seen = {}, out = [];
@@ -1492,6 +1501,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     });
     local.sessions = Object.keys(sessions).map(function (k) { return sessions[k]; });
     if (snap.studyResume && (!local.studyResume || (snap.studyResume.updatedAt || 0) > (local.studyResume.updatedAt || 0))) local.studyResume = clone(snap.studyResume);
+    if (!local.announcementSeen) local.announcementSeen = {};
+    Object.keys(snap.announcementSeen || {}).forEach(function (id) {
+      local.announcementSeen[id] = Math.max(local.announcementSeen[id] || 0, snap.announcementSeen[id] || 0);
+    });
+    local.lastSeenAt = Math.max(local.lastSeenAt || 0, snap.lastSeenAt || 0);
+    local.onlineUntil = Math.max(local.onlineUntil || 0, snap.onlineUntil || 0);
     local.syncUpdatedAt = Math.max(local.syncUpdatedAt || 0, snap.syncUpdatedAt || 0, cloudUpdatedAt || 0);
     local.passwordUpdatedAt = Math.max(local.passwordUpdatedAt || 0, snap.passwordUpdatedAt || 0);
     ensureProfile(local);
@@ -1586,6 +1601,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       else if (!existing.url && f.url) Object.assign(existing, clone(f));
     });
     target.files = target.files.filter(function (f) { return !target.fileDeleted[f.id]; });
+    mergeAnnouncements(target, source.announcements || []);
     target.nextFileId = Math.max(target.nextFileId || 1, source.nextFileId || 1);
     return target;
   }
@@ -1929,6 +1945,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           await withTimeout(fetchConfirmedStream(email), 25000);
         }
         var ok = await withTimeout(studentPush(email), 15000);
+        presenceHeartbeat(email, true).catch(function () {});
+        checkAnnouncements(email, false).catch(function () {});
         st.lastSyncNowAt = Date.now();
         refreshUi();
         return !!ok;
@@ -1973,6 +1991,418 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     db.files.sort(function (x, y) { return String(y.createdAt || "").localeCompare(String(x.createdAt || "")); });
   }
+  // ---- Admin announcements / AD + student presence ----
+  // Admin sends an announcement (text, warning/info, optional image or
+  // PDF) to all students or one stream. It is saved permanently in
+  // Firebase: metadata in the student-readable reduogAdmin/files doc
+  // (the same doc that already carries the public library file list),
+  // attachment bytes in reduogAdmin/file-<id>-<chunk> docs (each well
+  // under the Firestore 1MiB document cap), and the full history in
+  // the admin's own cloud state. A student who was offline when it was
+  // sent fetches it when they next come online / sign in and sees it
+  // full screen for exactly 8 seconds, once only: seen is marked on
+  // the account (synced to Firebase) and on this device before the
+  // 8 seconds start, so it never repeats. Expiring an announcement
+  // removes it from the student-readable active list at once, so
+  // students who have not seen it yet never receive it.
+  var ANN_SEEN_PREFIX = "reduog-ann-seen-v1:";
+  var ANN_CHUNK = 400000;
+  var annState = { checking: false, showing: false, queue: [], lastCheckAt: 0 };
+  function announcementsOf(db) {
+    if (!db.announcements) db.announcements = [];
+    return db.announcements;
+  }
+  function annTarget(v) { return v === "natural" || v === "social" ? v : "all"; }
+  function annKind(v) { return v === "warning" || v === "info" ? v : "announcement"; }
+  function annStudentMeta(a) {
+    return { id: a.id, title: a.title || "", text: a.text || "", kind: annKind(a.kind),
+      target: annTarget(a.target), createdAt: a.createdAt || 0,
+      publishedAt: a.publishedAt || 0, fileName: a.fileName || "",
+      mimeType: a.mimeType || "", sizeBytes: a.sizeBytes || 0,
+      chunkCount: a.chunkCount || 0, previewMimeType: a.previewMimeType || "",
+      previewChunkCount: a.previewChunkCount || 0 };
+  }
+  function annActiveMeta(db) {
+    return announcementsOf(db)
+      .filter(function (a) { return a.status === "active" && a.publishedAt; })
+      .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); })
+      .map(annStudentMeta);
+  }
+  function annFilesPayload(db) {
+    var filesMeta = db.files.map(function (f) {
+      return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
+        fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
+    });
+    return { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {},
+      nextFileId: db.nextFileId || 1, announcements: annActiveMeta(db) };
+  }
+  async function publishAnnouncements(db, sess) {
+    if (!sess) return false;
+    return fsPatch("reduogAdmin/files", sess, annFilesPayload(db), Date.now());
+  }
+  function annChunks(dataBase64) {
+    var out = [];
+    var s = String(dataBase64 || "");
+    for (var i = 0; i * ANN_CHUNK < s.length; i++) out.push(s.slice(i * ANN_CHUNK, (i + 1) * ANN_CHUNK));
+    return out;
+  }
+  async function writeAnnChunks(sess, ann, dataBase64, suffix, mimeType, fileName) {
+    var parts = annChunks(dataBase64);
+    for (var i = 0; i < parts.length; i++) {
+      var ok = await fsPatch("reduogAdmin/file-" + ann.id + suffix + "-" + i, sess,
+        { announcementId: ann.id, index: i, total: parts.length,
+          mimeType: mimeType || "", fileName: fileName || "", chunk: parts[i] }, Date.now());
+      if (!ok) return false;
+    }
+    return true;
+  }
+  async function readAnnChunks(sess, ann, suffix, count) {
+    if (!count) return "";
+    var idx = [];
+    for (var i = 0; i < count; i++) idx.push(i);
+    var docs = await mapBatch(idx, 4, function (n) {
+      return fsGet("reduogAdmin/file-" + ann.id + suffix + "-" + n, sess);
+    });
+    var out = "";
+    for (var j = 0; j < docs.length; j++) {
+      if (!docs[j].data || typeof docs[j].data.chunk !== "string") return null;
+      out += docs[j].data.chunk;
+    }
+    return out;
+  }
+  function mergeAnnouncements(db, list) {
+    if (!Array.isArray(list)) return;
+    var all = announcementsOf(db);
+    list.forEach(function (src) {
+      if (!src || !src.id) return;
+      var cur = all.find(function (a) { return a.id === src.id; });
+      if (!cur) { all.push(clone(src)); return; }
+      // Expired always wins over active (an expire must never undo),
+      // otherwise the newer record wins.
+      if (src.status === "expired" && cur.status !== "expired") {
+        Object.assign(cur, clone(src));
+      } else if ((src.updatedAt || 0) > (cur.updatedAt || 0) && cur.status !== "expired") {
+        Object.assign(cur, clone(src));
+      } else {
+        if (!cur.thumbDataUrl && src.thumbDataUrl) cur.thumbDataUrl = src.thumbDataUrl;
+        if (!cur.publishedAt && src.publishedAt) cur.publishedAt = src.publishedAt;
+      }
+    });
+    all.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
+    db.announcements = all.slice(0, 100);
+  }
+  // Queued announcements whose attachment already reached Firebase
+  // only need the metadata publish, which retries by itself.
+  function finalizeQueuedAnnouncements(db) {
+    announcementsOf(db).forEach(function (a) {
+      if (a.status === "queued" && a.chunksWritten) {
+        a.status = "active";
+        if (!a.publishedAt) a.publishedAt = Date.now();
+        a.publishPending = false;
+        a.updatedAt = Date.now();
+      }
+    });
+  }
+  function annSeenLocal(email) {
+    var v = lsJSON(ANN_SEEN_PREFIX + email, []);
+    return Array.isArray(v) ? v : [];
+  }
+  function annHasSeen(a, email, id) {
+    if (a && a.announcementSeen && a.announcementSeen[id]) return true;
+    return annSeenLocal(email).indexOf(id) >= 0;
+  }
+  function markAnnSeen(email, id) {
+    try {
+      var seen = annSeenLocal(email);
+      if (seen.indexOf(id) < 0) { seen.push(id); lsSet(ANN_SEEN_PREFIX + email, JSON.stringify(seen.slice(-200))); }
+    } catch (e) {}
+    try {
+      var db = load();
+      var a = find(db, email);
+      if (a) {
+        if (!a.announcementSeen) a.announcementSeen = {};
+        a.announcementSeen[id] = Date.now();
+        a.lastSeenAt = Date.now();
+        a.onlineUntil = Date.now() + 90000;
+        a.syncUpdatedAt = Date.now();
+        save(db);
+      }
+    } catch (e) {}
+    scheduleStudentPush(email);
+  }
+  function annEligibleFor(a, ann) {
+    if (!a || a.role === "admin" || a.blocked) return false;
+    // Sent to the students who had an account when it was published;
+    // a brand-new sign-up afterwards does not get old announcements.
+    if (ann.publishedAt && a.createdAt && Date.parse(a.createdAt) > ann.publishedAt) return false;
+    var target = annTarget(ann.target);
+    if (target === "all") return true;
+    var stream = confirmedStream(a) || validStream(a.profile && a.profile.stream);
+    return stream === target;
+  }
+  async function fetchActiveAnnouncements(sess) {
+    var doc = await fsGet("reduogAdmin/files", sess);
+    if (!doc.data) return null;
+    return Array.isArray(doc.data.announcements) ? doc.data.announcements : [];
+  }
+  function validStudentSession(email) {
+    try {
+      var db = load();
+      var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      if (!sess || sess.email !== email || sess.exp < Date.now()) return null;
+      var a = find(db, email);
+      if (!a || a.role === "admin" || a.blocked) return null;
+      return a;
+    } catch (e) { return null; }
+  }
+  async function checkAnnouncements(email, force) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL || annState.checking || annState.showing) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (!force && Date.now() - annState.lastCheckAt < 25000) return;
+    annState.checking = true;
+    annState.lastCheckAt = Date.now();
+    try {
+      var a = validStudentSession(email);
+      if (!a) return;
+      var sess = await fbSessionFor(email, false);
+      if (!sess) return;
+      var list = await fetchActiveAnnouncements(sess);
+      if (!list) return;
+      a = validStudentSession(email);
+      if (!a) return;
+      annState.queue = list
+        .filter(function (ann) { return annEligibleFor(a, ann) && !annHasSeen(a, email, ann.id); })
+        .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); });
+      if (annState.queue.length) await showNextAnnouncement(email, sess);
+    } catch (e) {
+    } finally { annState.checking = false; }
+  }
+  function annEl(tag, css, text) {
+    var el = document.createElement(tag);
+    if (css) el.style.cssText = css;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  async function showNextAnnouncement(email, sess) {
+    if (annState.showing) return;
+    var ann = annState.queue.shift();
+    if (!ann) return;
+    annState.showing = true;
+    var a = validStudentSession(email);
+    if (!a || !annEligibleFor(a, ann) || annHasSeen(a, email, ann.id)) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
+    // Re-check the active list right before showing: if the admin
+    // expired it while this student was offline / queued, a student
+    // who has not seen it must never receive it.
+    var fresh = await fetchActiveAnnouncements(sess).catch(function () { return null; });
+    if (!fresh) {
+      annState.queue.unshift(ann);
+      annState.showing = false;
+      return;
+    }
+    var still = fresh.find(function (x) { return x.id === ann.id; });
+    if (!still) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
+    ann = still;
+    // Prepare the attachment before the 8 seconds start, so the full
+    // 8 seconds are the announcement itself, not a loading spinner.
+    var mediaUrl = "", blobUrl = "", isPdf = ann.mimeType === "application/pdf";
+    try {
+      if (ann.previewChunkCount) {
+        var prev = await readAnnChunks(sess, ann, "-p", ann.previewChunkCount);
+        if (prev == null) throw new Error("preview");
+        mediaUrl = "data:" + (ann.previewMimeType || "image/jpeg") + ";base64," + prev;
+        isPdf = false;
+      } else if (ann.chunkCount && !isPdf) {
+        var img = await readAnnChunks(sess, ann, "", ann.chunkCount);
+        if (img == null) throw new Error("image");
+        mediaUrl = "data:" + (ann.mimeType || "image/jpeg") + ";base64," + img;
+      } else if (ann.chunkCount && isPdf) {
+        var pdf = await readAnnChunks(sess, ann, "", ann.chunkCount);
+        if (pdf == null) throw new Error("pdf");
+        var bin = atob(pdf);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      }
+      if (mediaUrl) {
+        await new Promise(function (resolve, reject) {
+          var im = new Image();
+          im.onload = function () { resolve(); };
+          im.onerror = reject;
+          im.src = mediaUrl;
+        });
+      }
+    } catch (e) {
+      // Attachment could not be fetched: do not mark seen, retry when
+      // the connection is back so the student still gets it once.
+      annState.queue.unshift(ann);
+      annState.showing = false;
+      annState.lastCheckAt = 0;
+      setTimeout(function () { checkAnnouncements(email, true); }, 30000);
+      return;
+    }
+    var kind = annKind(ann.kind);
+    var accent = kind === "warning" ? "#E8A33D" : kind === "info" ? "#38BDF8" : "#2EAF6E";
+    var kindLabel = kind === "warning" ? "⚠️ Warning" : kind === "info" ? "ℹ️ Information" : "📣 Announcement";
+    var overlay = annEl("div",
+      "position:fixed;inset:0;z-index:2147483000;background:#0B100D;color:#EDF4EF;" +
+      "display:flex;flex-direction:column;font-family:Nunito,system-ui,sans-serif;" +
+      "padding-top:env(safe-area-inset-top,0px);padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))");
+    overlay.setAttribute("role", "alertdialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", ann.title || kindLabel);
+    overlay.tabIndex = -1;
+    var barWrap = annEl("div", "height:6px;background:rgba(255,255,255,.14);flex:none");
+    var bar = annEl("div", "height:100%;width:100%;background:" + accent);
+    barWrap.appendChild(bar);
+    overlay.appendChild(barWrap);
+    var head = annEl("div",
+      "display:flex;align-items:center;gap:10px;padding:12px 16px;flex:none");
+    head.appendChild(annEl("span",
+      "background:" + accent + ";color:#101613;font-weight:900;border-radius:999px;padding:5px 12px;font-size:14px",
+      kindLabel));
+    head.appendChild(annEl("span", "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800;color:#A3B8AB;font-size:14px",
+      "From Remedial UOG 2019"));
+    var count = annEl("span",
+      "font-weight:900;font-size:16px;background:rgba(255,255,255,.1);border-radius:999px;padding:5px 12px",
+      "8s");
+    count.setAttribute("aria-label", "This announcement closes in 8 seconds");
+    head.appendChild(count);
+    overlay.appendChild(head);
+    var mediaBox = null;
+    if (mediaUrl || blobUrl) {
+      mediaBox = annEl("div",
+        "flex:1;min-height:0;display:flex;align-items:center;justify-content:center;" +
+        "overflow:auto;background:#E8ECE9;margin:0 12px;border-radius:18px");
+      if (mediaUrl) {
+        var pic = annEl("img", "max-width:100%;max-height:100%;object-fit:contain;display:block");
+        pic.src = mediaUrl;
+        pic.alt = ann.title || ann.fileName || "Announcement image";
+        mediaBox.appendChild(pic);
+      }
+      overlay.appendChild(mediaBox);
+    }
+    var textBox = annEl("div",
+      "flex:none;max-height:" + (mediaUrl || blobUrl ? "38%" : "100%") +
+      ";overflow:auto;padding:16px 20px 20px;text-align:" + (mediaUrl || blobUrl ? "left" : "center") +
+      (mediaUrl || blobUrl ? "" : ";flex:1;display:flex;flex-direction:column;justify-content:center"));
+    if (ann.title) {
+      textBox.appendChild(annEl("h2",
+        "margin:0 0 8px;font-size:26px;line-height:1.2;font-weight:900", ann.title));
+    }
+    if (ann.text) {
+      var body = annEl("p",
+        "margin:0;font-size:18px;line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word",
+        ann.text);
+      textBox.appendChild(body);
+    }
+    if (ann.fileName) {
+      textBox.appendChild(annEl("p",
+        "margin:10px 0 0;font-size:14px;font-weight:800;color:#A3B8AB",
+        "📎 " + ann.fileName));
+    }
+    overlay.appendChild(textBox);
+    document.body.appendChild(overlay);
+    try { overlay.focus(); } catch (e) {}
+    var pdfRoot = null;
+    var begin = function () {
+      // Seen is recorded (account + this device) as the 8 seconds
+      // start, so closing the app mid-announcement never repeats it.
+      markAnnSeen(email, ann.id);
+      var started = Date.now();
+      var tick = setInterval(function () {
+        var left = Math.max(0, 8000 - (Date.now() - started));
+        count.textContent = Math.ceil(left / 1000) + "s";
+        bar.style.width = (left / 80) + "%";
+      }, 100);
+      setTimeout(function () {
+        clearInterval(tick);
+        try { if (pdfRoot) pdfRoot.unmount(); } catch (e) {}
+        if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        annState.showing = false;
+        if (annState.queue.length) showNextAnnouncement(email, sess);
+      }, 8000);
+    };
+    if (blobUrl && mediaBox) {
+      // PDF with no first-page preview: render page 1 with the app's
+      // own PDF viewer, and start the 8 seconds once it is visible.
+      var startedPdf = false;
+      var startOnce = function () { if (!startedPdf) { startedPdf = true; begin(); } };
+      var fallback = function () {
+        if (startedPdf) return;
+        mediaBox.innerHTML = "";
+        var frame = annEl("iframe", "width:100%;height:100%;border:0;background:#fff");
+        frame.src = blobUrl + "#page=1&toolbar=0&navpanes=0&view=FitH";
+        frame.title = ann.title || ann.fileName || "Announcement PDF";
+        mediaBox.appendChild(frame);
+        setTimeout(startOnce, 600);
+      };
+      try {
+        var loadPdf = window.__reduogLoadPdf;
+        Promise.resolve(loadPdf ? loadPdf() : null).then(function () {
+          var Viewer = window.__reduogRealE6 || window.e6;
+          if (!Viewer || !window.D3 || !window.y) { fallback(); return; }
+          var holder = annEl("div", "width:100%;background:#fff");
+          mediaBox.innerHTML = "";
+          mediaBox.appendChild(holder);
+          pdfRoot = window.D3(holder);
+          pdfRoot.render(window.y(Viewer, { src: blobUrl, initialPage: 1,
+            ariaLabel: ann.title || "Announcement PDF",
+            labels: { loading: "Opening the PDF…", loadError: "This PDF could not be opened." } }));
+          var waited = 0;
+          var poll = setInterval(function () {
+            waited += 200;
+            var canvas = holder.querySelector("canvas");
+            if (canvas && canvas.width > 0 && !canvas.hidden) {
+              clearInterval(poll);
+              setTimeout(startOnce, 250);
+            } else if (waited > 6000) {
+              clearInterval(poll);
+              startOnce();
+            }
+          }, 200);
+        }).catch(fallback);
+      } catch (e) { fallback(); }
+    } else {
+      begin();
+    }
+  }
+  // Presence heartbeat: while a student is signed in and the app is
+  // open, a tiny presence doc under their own Firebase account is
+  // refreshed, so the admin panel can show "Online now" and the exact
+  // last-active time. Closing / hiding the app marks them offline.
+  async function presenceHeartbeat(email, online, keepalive) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    var nowMs = Date.now();
+    try {
+      var db = load();
+      var a = find(db, email);
+      if (a && a.role !== "admin") {
+        a.lastSeenAt = nowMs;
+        a.onlineUntil = online ? nowMs + 90000 : nowMs;
+        save(db);
+      }
+    } catch (e) {}
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    try {
+      var sess = await fbSessionFor(email, false);
+      if (!sess) return;
+      await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/presence", sess,
+        { email: email, lastSeenAt: nowMs, onlineUntil: online ? nowMs + 90000 : nowMs },
+        nowMs, !!keepalive);
+    } catch (e) {}
+  }
+
   // Pull EVERY signed-up account into the admin view: the admin's own
   // saved registry, every student's reduogRegistry mirror, and every
   // users/{uid}/sync/account document. Sources are merged (newer wins,
@@ -2007,7 +2437,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       keep.activity = unionBy(keep.activity, other.activity, function (x) {
         return [x.type, x.detail, x.createdAt].join("|");
       }, 100);
+      keep.lastSeenAt = Math.max(keep.lastSeenAt || 0, other.lastSeenAt || 0);
+      keep.onlineUntil = Math.max(keep.onlineUntil || 0, other.onlineUntil || 0);
+      keep.announcementSeen = Object.assign({}, other.announcementSeen || {}, keep.announcementSeen || {});
       registry[email] = keep;
+    }
+    mergeAnnouncements(db, state.announcements || []);
+    // Recover active announcements from the student-readable doc too
+    // (e.g. metadata published but the admin-state push was cut off).
+    var annDoc = await fsGet("reduogAdmin/files", sess);
+    if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
+      mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
+        return Object.assign({}, a, { status: "active" });
+      }));
     }
     var registryIds = await fsList("reduogRegistry", sess);
     cloudStatus.registryReadable = registryIds !== null;
@@ -2024,7 +2466,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (userIds) {
       var studentIds = userIds.filter(function (id) { return id !== sess.uid; });
       var userDocs = await mapBatch(studentIds, 10, async function (id) {
+        var presenceDoc = await fsGet("users/" + encodeURIComponent(id) + "/sync/presence", sess);
+        var presence = presenceDoc.data || null;
         var ud = await fsGet("users/" + encodeURIComponent(id) + "/sync/account", sess);
+        if (ud.data && ud.data.account && presence) {
+          ud.data.account.lastSeenAt = Math.max(ud.data.account.lastSeenAt || 0, presence.lastSeenAt || 0);
+          ud.data.account.onlineUntil = presence.onlineUntil || ud.data.account.onlineUntil || 0;
+        }
         if (ud.data && ud.data.account && ud.data.account.email) return ud;
         // Account doc missing: the parent doc still proves the sign-up.
         var pd = await fsGet("users/" + encodeURIComponent(id), sess);
@@ -2051,6 +2499,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     db = load();
     var snapshotRaw = lsGet(DB_KEY);
+    mergeAnnouncements(db, state.announcements || []);
+    if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
+      mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
+        return Object.assign({}, a, { status: "active" });
+      }));
+    }
     Object.keys(registry).forEach(function (email) {
       if (email === ADMIN_EMAIL) return;
       var snap = registry[email];
@@ -2114,6 +2568,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }
     }
     var db = load();
+    finalizeQueuedAnnouncements(db);
     var registry = {};
     db.accounts.forEach(function (a) {
       if (a.role === "admin" || a.email === ADMIN_EMAIL) return;
@@ -2123,12 +2578,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // (fresh browser, pull not merged yet) must not overwrite the cloud.
     if (Object.keys(registry).length === 0 &&
         Object.keys(adminOverrides(db)).length === 0 &&
-        db.files.length === 0 && !Object.keys(db.fileDeleted || {}).length) return true;
+        db.files.length === 0 && announcementsOf(db).length === 0 &&
+        !Object.keys(db.fileDeleted || {}).length) return true;
     var filesMeta = db.files.map(function (f) {
       return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
         fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
     });
     var state = fitCloud({ registry: registry, overrides: adminOverrides(db),
+      announcements: announcementsOf(db).slice(0, 100),
       filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 }, [
       function (c) { Object.keys(c.registry).forEach(function (e) {
         c.registry[e].attempts = c.registry[e].attempts.slice(0, 150);
@@ -2142,9 +2599,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         c.registry[e].activity = c.registry[e].activity.slice(0, 5); }); },
       function (c) { Object.keys(c.registry).forEach(function (e) {
         c.registry[e].attempts = []; c.registry[e].activity = [];
-        c.registry[e].sessions = []; c.registry[e].units = []; }); }
+        c.registry[e].sessions = []; c.registry[e].units = []; }); },
+      function (c) { (c.announcements || []).forEach(function (a) { delete a.thumbDataUrl; }); }
     ]);
-    var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(","));
+    var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(",") +
+      announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
     if (!keepalive && adminSync.pushedHash === hash) return true;
     var ok = await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/admin",
       sess, state, Date.now(), keepalive);
@@ -2160,9 +2619,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Docs students may read: ONLY their own override and the public
     // library file list. The registry above stays in the admin-only
     // document and is never written to a student-readable path.
-    await fsPatch("reduogAdmin/files", sess,
-      { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 },
-      Date.now()).catch(function () {});
+    var annPublished = await publishAnnouncements(db, sess).catch(function () { return false; });
+    if (annPublished) {
+      var changed = false;
+      announcementsOf(db).forEach(function (a) {
+        if (a.publishPending) { a.publishPending = false; changed = true; }
+      });
+      if (changed) save(db);
+    }
     var overrideEmails = Object.keys(adminOverrides(db));
     for (var o = 0; o < overrideEmails.length; o++) {
       await fsPatch("reduogAdmin/overrides/" + encodeURIComponent(overrideEmails[o]), sess,
@@ -2334,22 +2798,35 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   try {
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "hidden") flushSync();
-      else {
+      if (document.visibilityState === "hidden") {
+        flushSync();
+        presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
+      } else {
         var db = load();
         var token = lsGet("study-app-token");
         var sess = token && db.sessions[token];
         if (sess && sess.email === ADMIN_EMAIL) ensureAdminSync(db, false);
-        else if (sess) syncStudentNow(sess.email, false);
+        else if (sess) {
+          syncStudentNow(sess.email, false);
+          presenceHeartbeat(sess.email, true).catch(function () {});
+          checkAnnouncements(sess.email, true).catch(function () {});
+        }
       }
     });
-    window.addEventListener("pagehide", flushSync);
+    window.addEventListener("pagehide", function () {
+      flushSync();
+      presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
+    });
     // Internet returned: pull + merge newest, then push every queued
     // offline change automatically (website and APK alike).
     window.addEventListener("online", function () {
       var email = currentSessionEmail();
       if (email === ADMIN_EMAIL) ensureAdminSync(load(), true);
-      else if (email) syncStudentNow(email, true);
+      else if (email) {
+        syncStudentNow(email, true);
+        presenceHeartbeat(email, true).catch(function () {});
+        checkAnnouncements(email, true).catch(function () {});
+      }
     });
     // Safety net: while work is queued and we are online, retry sync
     // even if the online event was missed (common in WebViews/APK).
@@ -2357,7 +2834,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       try {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         var email = currentSessionEmail();
-        if (email && email !== ADMIN_EMAIL && metaFor(email).pendingSync) syncStudentNow(email, false);
+        if (email && email !== ADMIN_EMAIL) {
+          if (metaFor(email).pendingSync) syncStudentNow(email, false);
+          if (document.visibilityState !== "hidden") {
+            presenceHeartbeat(email, true).catch(function () {});
+            checkAnnouncements(email, false).catch(function () {});
+          }
+        }
       } catch (e) {}
     }, 30000);
   } catch (e) {}
@@ -3432,7 +3915,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     signOut: async function (db, args) {
       var sess = args.token && db.sessions[args.token];
       if (sess && sess.email === ADMIN_EMAIL) background(function () { return withTimeout(adminPush(), 6000); });
-      else if (sess) background(function () { return withTimeout(studentPush(sess.email), 6000); });
+      else if (sess) background(function () {
+        return presenceHeartbeat(sess.email, false).then(function () {
+          return withTimeout(studentPush(sess.email), 6000);
+        });
+      });
       delete db.sessions[args.token];
       return { ok: true };
     },
@@ -3542,7 +4029,144 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var users = db.accounts.map(userOut).sort(function (x, y) {
         return String(y.createdAt || "").localeCompare(String(x.createdAt || ""));
       });
-      return { users: users, cloud: clone(cloudStatus) };
+      var students = db.accounts.filter(function (a) { return a.role !== "admin"; });
+      var announcements = announcementsOf(db).map(function (ann) {
+        var eligible = students.filter(function (a) {
+          var probe = Object.assign({}, ann, { blocked: false });
+          return annEligibleFor(Object.assign({}, a, { blocked: false }), probe);
+        });
+        var seenStudents = students
+          .filter(function (a) { return a.announcementSeen && a.announcementSeen[ann.id]; })
+          .map(function (a) {
+            return { name: (a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || a.email,
+              email: a.email, seenAt: a.announcementSeen[ann.id] };
+          })
+          .sort(function (x, y) { return (x.seenAt || 0) - (y.seenAt || 0); });
+        return Object.assign({}, annStudentMeta(ann), {
+          status: ann.status || "active", expiredAt: ann.expiredAt || 0,
+          publishPending: !!ann.publishPending,
+          thumbDataUrl: ann.thumbDataUrl || "",
+          seenCount: seenStudents.length, eligibleCount: eligible.length,
+          seenStudents: seenStudents
+        });
+      }).sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
+      return { users: users, announcements: announcements, cloud: clone(cloudStatus) };
+    },
+    adminSendAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var title = String(args.title || "").trim().slice(0, 120);
+      var text = String(args.text || "").trim().slice(0, 1000);
+      var dataBase64 = String(args.dataBase64 || "");
+      var previewBase64 = String(args.previewBase64 || "");
+      var mimeType = String(args.mimeType || "");
+      if (!title && !text && !dataBase64) {
+        throw new Error("Write a title or message, or choose an image or PDF first.");
+      }
+      if (dataBase64 && !/^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(mimeType)) {
+        throw new Error("Choose an image (PNG, JPG, WebP or GIF) or a PDF file.");
+      }
+      // Attachment caps keep every Firestore document safely under
+      // its 1MiB limit (bytes are stored in 400k-character chunks).
+      var sizeBytes = Math.floor(dataBase64.length * 0.75);
+      if (mimeType === "application/pdf" && sizeBytes > 5 * 1024 * 1024) {
+        throw new Error("That PDF is too big. Please send a PDF under 5 MB.");
+      }
+      if (mimeType.indexOf("image/") === 0 && sizeBytes > 900 * 1024) {
+        throw new Error("That image is still too big after compression. Please choose a smaller image.");
+      }
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) {
+        throw new Error("Admin cloud is not connected, so the announcement was not sent. " +
+          "Check the connection and send again — nothing was delivered.");
+      }
+      var ann = {
+        id: String(Date.now()) + String(Math.floor(Math.random() * 900 + 100)),
+        title: title, text: text, kind: annKind(args.kind), target: annTarget(args.target),
+        status: "queued", createdAt: Date.now(), publishedAt: 0, expiredAt: 0,
+        updatedAt: Date.now(), fileName: String(args.fileName || "").slice(0, 160),
+        mimeType: dataBase64 ? mimeType : "", sizeBytes: dataBase64 ? sizeBytes : 0,
+        chunkCount: dataBase64 ? annChunks(dataBase64).length : 0,
+        previewMimeType: previewBase64 ? "image/jpeg" : "",
+        previewChunkCount: previewBase64 ? annChunks(previewBase64).length : 0,
+        thumbDataUrl: String(args.thumbDataUrl || "").slice(0, 60000),
+        chunksWritten: false, publishPending: false
+      };
+      announcementsOf(db).unshift(ann);
+      // Attachment bytes first, then the student-readable metadata:
+      // a student can never fetch a half-uploaded announcement.
+      var chunksOk = true;
+      if (dataBase64) {
+        chunksOk = await writeAnnChunks(sess, ann, dataBase64, "", mimeType, ann.fileName);
+      }
+      if (chunksOk && previewBase64) {
+        chunksOk = await writeAnnChunks(sess, ann, previewBase64, "-p", "image/jpeg", ann.fileName);
+      }
+      if (!chunksOk) {
+        db.announcements = announcementsOf(db).filter(function (a) { return a.id !== ann.id; });
+        throw new Error("The file could not be uploaded, so the announcement was not sent. " +
+          "Check the connection and send again.");
+      }
+      ann.chunksWritten = true;
+      ann.status = "active";
+      ann.publishedAt = Date.now();
+      ann.updatedAt = Date.now();
+      var published = await publishAnnouncements(db, sess);
+      if (!published) {
+        ann.status = "queued";
+        ann.publishedAt = 0;
+        ann.publishPending = true;
+        scheduleAdminPush();
+        return { ok: true, queued: true, id: ann.id,
+          message: "Announcement saved. It will be delivered automatically as soon as the cloud connection is back." };
+      }
+      scheduleAdminPush();
+      return { ok: true, queued: false, id: ann.id };
+    },
+    adminExpireAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      if (ann.status === "expired") return { ok: true, alreadyExpired: true };
+      ann.status = "expired";
+      ann.expiredAt = Date.now();
+      ann.updatedAt = Date.now();
+      // Removing it from the student-readable active list cancels
+      // delivery for every student who has not seen it yet, including
+      // students who are offline right now. Seen stays seen.
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      var published = sess ? await publishAnnouncements(db, sess) : false;
+      ann.publishPending = !published;
+      scheduleAdminPush();
+      return { ok: true, published: published };
+    },
+    adminRetryAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) throw new Error("Admin cloud is not connected yet. Try again when you are online.");
+      if (ann.status === "queued" && ann.chunksWritten) {
+        ann.status = "active";
+        if (!ann.publishedAt) ann.publishedAt = Date.now();
+        ann.updatedAt = Date.now();
+      }
+      var published = await publishAnnouncements(db, sess);
+      if (!published) throw new Error("Could not publish yet. Check the connection and try again.");
+      ann.publishPending = false;
+      scheduleAdminPush();
+      return { ok: true };
+    },
+    adminPreviewAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      if (!ann.chunkCount) return { announcement: annStudentMeta(ann), url: "" };
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) throw new Error("Admin cloud is not connected, so the file cannot be previewed yet.");
+      var data = await readAnnChunks(sess, ann, "", ann.chunkCount);
+      if (data == null) throw new Error("The announcement file could not be loaded.");
+      return { announcement: annStudentMeta(ann),
+        url: "data:" + (ann.mimeType || "application/octet-stream") + ";base64," + data };
     },
     adminSetBlocked: async function (db, args) {
       requireAdmin(db, args.token);
@@ -3655,6 +4279,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         unitsInProgress: students.flatMap(function (a) { return a.units; }).filter(function (u) { return u.status === "in_progress"; }).length,
         totalActivity: db.accounts.reduce(function (n, a) { return n + a.activity.length; }, 0),
         libraryFiles: db.files.length,
+        onlineNow: students.filter(function (a) {
+          return (a.onlineUntil || 0) > Date.now() ||
+            (a.lastSeenAt && Date.now() - a.lastSeenAt < 90000) ||
+            a.activity.some(function (x) { return Date.now() - Date.parse(x.createdAt) < 90000; });
+        }).length,
+        activeAnnouncements: announcementsOf(db).filter(function (a) {
+          return a.status === "active";
+        }).length,
         cloud: clone(cloudStatus),
         recentActivity: recent.slice(0, 30)
       };
@@ -3761,7 +4393,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.1ea17023.js",
+    core: "assets/core.ffe5eacd.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
