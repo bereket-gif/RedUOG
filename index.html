@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.12" />
+<meta name="reduog-build" content="2026-12-16.13" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.fde68120.js" />
+<link rel="preload" as="script" href="assets/core.8d425c68.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -24,8 +24,49 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.12";
-  if (!/^https?:$/.test(location.protocol)) return;
+  var BUILD = "2026-12-16.13";
+  /* Current build, exposed for the offline APK's native updater
+     (window.ReduogApp) to compare against the latest website build.
+     The Settings "Check for updates" button renders ONLY when that
+     native bridge is present — the normal website never shows it. */
+  try {
+    window.__reduogBuild = BUILD;
+    window.ReduogBuild = BUILD;
+    window.__reduogUpdateStatus = function (msg) {
+      window.__reduogLastUpdateStatus = String(msg || "");
+      var el = document.getElementById("reduog-update-status");
+      if (el) el.textContent = window.__reduogLastUpdateStatus;
+    };
+  } catch (e) {}
+  function nativeCheck() {
+    var app = window.ReduogApp;
+    if (!app || typeof app.checkForUpdates !== "function") {
+      return Promise.resolve({ status: "unavailable", current: BUILD,
+        message: "Update check is available in the app." });
+    }
+    try {
+      var r = app.checkForUpdates();
+      if (r && typeof r.then === "function") {
+        return r.then(function (v) {
+          return { status: "native", current: BUILD,
+            message: (typeof v === "string" && v) ? v : "Checking for updates…" };
+        }, function () {
+          return { status: "error", current: BUILD,
+            message: "Could not check for updates. Try again." };
+        });
+      }
+      return Promise.resolve({ status: "native", current: BUILD,
+        message: (typeof r === "string" && r) ? r : "Checking for updates…" });
+    } catch (e) {
+      return Promise.resolve({ status: "error", current: BUILD,
+        message: "Could not check for updates. Try again." });
+    }
+  }
+  if (!/^https?:$/.test(location.protocol)) {
+    /* Offline APK (file://): the native bridge owns update checks. */
+    try { window.__reduogCheckForUpdates = nativeCheck; } catch (e) {}
+    return;
+  }
   var GUARD_KEY = "reduog-autoupdate-guard";
   var RESTORE_KEY = "reduog-autoupdate-restore";
   var TRAIL_KEY = "reduog-autoupdate-trail";
@@ -119,12 +160,12 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
     } catch (e) {}
   }
 
-  function reloadTo(target) {
+  function reloadTo(target, force) {
     var guard = read(GUARD_KEY) || { count: 0, windowStart: 0, target: "", at: 0 };
     var now = Date.now();
     if (now - guard.windowStart > 60 * 60 * 1000) guard = { count: 0, windowStart: now, target: "", at: 0 };
-    if (guard.count >= 4) return;                       // never loop
-    if (guard.target === target && now - guard.at < 5 * 60 * 1000) return;
+    if (!force && guard.count >= 4) return;              // never loop
+    if (!force && guard.target === target && now - guard.at < 5 * 60 * 1000) return;
     guard.count += 1; guard.target = target; guard.at = now;
     store(GUARD_KEY, guard);
     store(RESTORE_KEY, snapshot());
@@ -218,6 +259,32 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
       })
       .then(function () { checking = false; }, function () { checking = false; });
   }
+
+  /* Manual update check, used by the APK-only Settings button via the
+     native bridge. On the website (no bridge, no button) it compares
+     the latest build token and refreshes at once if newer. */
+  try {
+    window.__reduogCheckForUpdates = function () {
+      if (window.ReduogApp && typeof window.ReduogApp.checkForUpdates === "function") {
+        return nativeCheck();
+      }
+      var u = pageUrl();
+      u.searchParams.set("_reduog_check", String(Date.now()));
+      return fetchBuildToken(u.toString()).then(function (token) {
+        if (!token) {
+          return { status: "error", current: BUILD,
+            message: "Could not check for updates. Check your connection and try again." };
+        }
+        if (token !== BUILD) {
+          reloadTo(token, true);
+          return { status: "updating", current: BUILD, latest: token,
+            message: "New version " + token + " found — updating…" };
+        }
+        return { status: "current", current: BUILD, latest: token,
+          message: "You're up to date (version " + BUILD + ")." };
+      });
+    };
+  } catch (e) {}
 
   /* ---- restore screen / scroll / typed text after an auto-reload ---- */
   function findByLabel(label) {
@@ -323,7 +390,16 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 .buro-answer pre code{background:none;padding:0;font-size:1em}
 .buro-answer strong{font-weight:900}
 .buro-answer hr{border:0;border-top:1px solid var(--border)}
-.buro-answer .buro-choice{font-weight:700}</style>
+.buro-answer .buro-choice{font-weight:700}
+.buro-dots{display:inline-flex;gap:4px;align-items:center;margin-left:2px}
+.buro-dots span{width:7px;height:7px;border-radius:999px;background:var(--accent-deep,#0E5A41);opacity:.35;animation:buro-dot 1s infinite}
+.buro-dots span:nth-child(2){animation-delay:.15s}
+.buro-dots span:nth-child(3){animation-delay:.3s}
+@keyframes buro-dot{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-4px);opacity:1}}
+.buro-caret{display:inline-block;width:8px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:2px;background:var(--accent-deep,#0E5A41);animation:buro-blink 1s steps(1) infinite}
+@keyframes buro-blink{0%,55%{opacity:1}56%,100%{opacity:0}}
+.buro-new-text{position:absolute;right:1rem;bottom:5.75rem;z-index:30}
+@media (prefers-reduced-motion:reduce){.buro-dots span,.buro-caret{animation:none}}</style>
 <style>/* Mock exam utilities (not in the original bundle CSS) */.items-end{align-items:flex-end}.max-h-72{max-height:18rem}.tabular-nums{font-variant-numeric:tabular-nums}.bg-black\/50{background-color:rgb(0 0 0/.5)}.bg-\[\#FFF8E8\]{background-color:#FFF8E8}.\!px-4{padding-left:1rem!important;padding-right:1rem!important}.\!px-5{padding-left:1.25rem!important;padding-right:1.25rem!important}.\!py-2\.5{padding-top:.625rem!important;padding-bottom:.625rem!important}.\!py-3{padding-top:.75rem!important;padding-bottom:.75rem!important}@media (min-width:640px){.sm\:items-center{align-items:center}}</style>
 </head>
 <body>
@@ -2053,6 +2129,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (/\b(recipe|cook|business idea|advice|tips for|birthday wish|joke)\b/.test(low)) return true;
     return false;
   }
+  // Identity questions: who created Buro / made this website / about
+  // Buro — English, Amharic and romanized Amharic variants.
+  function isIdentityQuestion(text) {
+    var t = String(text || "").trim();
+    var low = t.toLowerCase();
+    if (/\b(who|what)\b[^?]*\b(created|made|built|developed|designed|owns?|creator|developer|founder)\b[^?]*\b(you|buro|this (website|site|app|web ?site)|the (website|site|app))\b/.test(low)) return true;
+    if (/\bwho are you\b|\bwhat are you\b|\babout (you|yourself|buro|this (website|site|app))\b|\byour (creator|developer|maker|owner|name)\b/.test(low)) return true;
+    if (/ማን\s*(ፈጠረ|ሰራ|ሠራ|አዘጋጀ)/.test(t) || /(ስለ\s*(አንተ|አንቺ|ቡሮ|ድረ-?ገጹ))/.test(t)
+      || /ማን\s*(ነህ|ነሽ|ነዎት)/.test(t) || /(ድረ-?ገጽ|ድረገጽ|ዌብሳይት)[^?]*ማን/.test(t)) return true;
+    if (/\b(man|mann)\s+(fetere|feteresh|fetereh|sera|serash|serah)\b/.test(low)) return true;
+    return false;
+  }
   function stripNextLines(t) {
     return String(t || "")
       .replace(/\n*\s*What next\? Continue \/ Explain more \/ Ask me a question \/ Next topic\s*$/i, "")
@@ -2307,8 +2395,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var ddgUrl = "https://api.duckduckgo.com/?q=" + encodeURIComponent(query)
       + "&format=json&no_html=1&skip_disambig=1";
     var both = await Promise.all([
-      fetchJsonWithTimeout(wikiUrl, 7000),
-      fetchJsonWithTimeout(ddgUrl, 7000)
+      fetchJsonWithTimeout(wikiUrl, 3000),
+      fetchJsonWithTimeout(ddgUrl, 3000)
     ]);
     var notes = [];
     try {
@@ -2362,6 +2450,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var answerLetter = /^[a-d]\.?$/i.test(lastMsg.trim())
       && /please choose a, b, c, or d|እባክዎ A/i.test(prevMsg);
     var greeting = /^(hi|hello|hey|selam|salam|good morning|good afternoon|good evening)( buro| friend| brother)?[!. ]*$/i.test(lastMsg.trim());
+    var identityQ = isIdentityQuestion(lastMsg);
     var sharedLesson = /i am studying|full detail|exact question|why my choice was wrong/i.test(lastMsg);
     var general = isGeneralTask(lastMsg) && !explainMore && !continueCmd && !nextTopic;
     var inAmharic = amharicReq || hasAmharic(lastMsg)
@@ -2372,8 +2461,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 
     // Full prior context: the whole recent conversation, in order.
     var history = [];
-    allMsgs.slice(-40).forEach(function (m) {
-      var item = { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, 3000) };
+    allMsgs.slice(-30).forEach(function (m) {
+      var item = { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, m.role === "assistant" ? 1600 : 3000) };
       var lastItem = history[history.length - 1];
       if (!item.content || (lastItem && lastItem.role === item.role && lastItem.content === item.content)) return;
       // A past "trouble connecting" note is not teaching content.
@@ -2386,15 +2475,21 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Search online first for study/factual requests, so the answer
     // is grounded in real, current information — deeply, not from
     // memory alone. Writing/code/translation/greetings skip search.
-    var wantsResearch = !greeting && !answerLetter && !amharicReq && !englishReq
+    var wantsResearch = !greeting && !identityQ && !answerLetter && !amharicReq && !englishReq
       && (explainMore || continueCmd || nextTopic || sharedLesson
         || (!general && /\b(explain|what|why|how|define|describe|teach|difference|history|when|who|where)\b/i.test(lastMsg)));
+    // Research runs in parallel (Wikipedia + DuckDuckGo together)
+    // and is capped: if it is slow, Buro answers without waiting.
     var research = wantsResearch
-      ? await onlineResearch(researchQuery(args, allMsgs, lastMsg)) : "";
+      ? await Promise.race([
+          onlineResearch(researchQuery(args, allMsgs, lastMsg)),
+          new Promise(function (r) { setTimeout(function () { r(""); }, 2800); })
+        ]) : "";
 
     var system = [
       "You are Buro, a warm, friendly personal tutor and study friend for an Ethiopian remedial (entrance exam) student. Your name is Buro. Always sound like a caring friend: encouraging, patient, and happy to help. Understand the student's intent even when the message is short, has typos, or is romanized Amharic. Never be cold, never say a topic is not in their lessons, never say you cannot help, and never mention being an AI or a model, and never mention being online or offline. Answer every request directly and completely in this reply. Never substitute the closest lesson or a related topic, never ask the student to add more detail, a chapter or the exact question before answering.",
       "Greet and introduce yourself ONLY in your very first reply of the conversation; after that never greet or introduce yourself again — start directly with the new content.",
+      "IDENTITY: You are Buro, the study assistant in Remedial UOG 2019. This website was created by a University of Gondar student and is free for every remedial student. If asked who created you, who made this website/app, who you are, or about you, answer SHORT with only that detail — in English: 'I'm Buro, your study assistant in Remedial UOG 2019. This website was created by a University of Gondar student, and it's free for every remedial student.' In Amharic: 'እኔ ቡሮ ነኝ፣ በ Remedial UOG 2019 ውስጥ የጥናት ረዳትህ። ይህ ድረ-ገጽ በጎንደር ዩኒቨርሲቲ ተማሪ ተፈጥሯል፣ ለሁሉም የሬሜዲያል ተማሪዎች ነፃ ነው።' Never mention any person's name as creator, and never mention Meta, Muse, any model, provider or company as your creator or identity.",
       "WORD CHOICE — use the right words: correct, natural English; check every sentence for grammar and spelling before sending. Use the correct technical term, then immediately explain it in simple words the first time it appears. Never invent a word, never use a word with the wrong meaning, and never write a sentence that does not make sense. Short, clear sentences, one idea at a time. Check every number, unit and formula. If you are unsure of a fact, teach clearly the part you are sure of instead of guessing.",
       "LANGUAGE: If the student asks for Amharic (in amharic, translate to Amharic, በአማርኛ), give the explanation in friendly, simple, natural Amharic — idiomatic, never word-for-word — keeping exam terms in English in brackets, and end with exactly: '" + AM_NEXT_LINE + "'. If the student writes in Amharic, answer in Amharic. If they ask for English, answer in English.",
       "NEVER REPEAT: The full conversation is above. Every reply must be fresh and move forward. Never repeat a previous explanation, definition, example, analogy, greeting, opening line or sentence, and never write the same reply twice inside one message. Do not re-teach what is already explained; build on it at a deeper level. Before sending, compare your reply with your previous replies and remove or replace anything already said, in any wording.",
@@ -2425,7 +2520,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     function angleFor(offset) {
       return EXPLAIN_MORE_ANGLES[(Math.max(explainRounds - 1, 0) + offset) % EXPLAIN_MORE_ANGLES.length];
     }
-    if (explainMore) {
+    if (identityQ) {
+      extra.push("IDENTITY QUESTION: Answer short and minimized, only the identity detail in the system rules, in the student's language (Amharic if they wrote Amharic or asked for Amharic, otherwise English). Nothing else: no long story, no name, no company, no model or provider, no choices line.");
+    } else if (explainMore) {
       extra.push("EXPLAIN MORE (round " + Math.max(explainRounds, 1) + "): The student wants MORE depth on the same topic, not the same explanation again. "
         + "Do NOT repeat the definition, examples, analogy, wording or sentence order you already used. "
         + "This round's new angle is: " + angleFor(0) + ". Build the whole reply around that angle, "
@@ -2448,6 +2545,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     function violates(text) {
       var t = String(text || "");
       if (t.trim().length < (explainMore || continueCmd || nextTopic ? 180 : 2)) return true;
+      if (/muse spark|meta created|created by meta|\bbereket\b/i.test(t)) return true;
+      if (identityQ && (t.length > 650 || !/gondar|ጎንደር/i.test(t) || !/free|ነፃ/i.test(t) || /\bmeta\b|\bmuse\b|\bmodel\b|provider|openai|pollinations|kilo|gpt/i.test(t))) return true;
       if (/\[key:|as an ai|i cannot help|i can't help you with that|i can only help with|that exact topic is not|not in your [^.!]*lessons|outside your (lessons|syllabus|stream)|closest (useful )?(help|lesson|topic)|add (one more|more) detail|tell me which one you meant|which chapter/i.test(t)) return true;
       if (/\boffline\b/i.test(t)) return true;
       if (/rate limit|too many requests|please wait \d+ seconds|service unavailable/i.test(t) && t.length < 300) return true;
@@ -2463,7 +2562,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     function finish(text) {
       var out = dedupeReply(text);
-      if (general) return stripNextLines(out);
+      if (general || identityQ) return stripNextLines(out);
       if ((explainMore || continueCmd || nextTopic || sharedLesson || answerLetter)
         && !/what next\?/i.test(out) && !/ቀጥሎ ምን እንስራ/.test(out)) {
         out += "\n\n" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE);
@@ -2471,13 +2570,167 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       return out;
     }
 
-    // Online routes, tried in order with retries. The first route is
-    // the chat endpoint; the second is the same provider's alternate
-    // host; the third is its simple GET route. A repeat or a bad
-    // reply is sent back with correction feedback and a new angle.
-    async function callRoute(route, msgs, temperature) {
+    // ---- Live typing -------------------------------------------------
+    // Tokens stream to the chat screen as they arrive (the screen
+    // registers window.__buroOnPartial before sending). If a provider
+    // returns the whole reply at once, it is typed out fast instead.
+    // The screen anchors the answer top once, then never auto-scrolls
+    // while Buro types, so the student reads from the top.
+    var onPartial = (typeof window !== "undefined" && window.__buroOnPartial) || null;
+    var emittedLen = 0, emitTimer = null, pendingPartial = null, lastEmitAt = 0;
+    var lastSimCheck = 0;
+    function cleanPartial(t) {
+      var x = String(t || "").replace(/\s*\[key:[A-D]\]/gi, "");
+      // Hide a half-typed bold/code marker at the very end.
+      if ((x.match(/\*\*/g) || []).length % 2 === 1) x = x.replace(/\*\*([^*]*)$/, "$1");
+      if ((x.match(/`/g) || []).length % 2 === 1) x = x.replace(/`([^`]*)$/, "$1");
+      return x;
+    }
+    function emitPartial(t, force) {
+      if (!onPartial) return;
+      var x = cleanPartial(t);
+      pendingPartial = x;
+      var now = Date.now();
+      if (force || x.length === 0 || now - lastEmitAt >= 70) {
+        if (emitTimer) { clearTimeout(emitTimer); emitTimer = null; }
+        lastEmitAt = now; emittedLen = x.length;
+        try { onPartial(x); } catch (e) {}
+        return;
+      }
+      if (!emitTimer) emitTimer = setTimeout(function () {
+        emitTimer = null; lastEmitAt = Date.now();
+        if (pendingPartial !== null) {
+          emittedLen = pendingPartial.length;
+          try { onPartial(pendingPartial); } catch (e) {}
+        }
+      }, 70 - (now - lastEmitAt));
+    }
+    async function typeOut(text) {
+      // Fast typewriter for whole replies: ~40 steps, under a second,
+      // paragraphs and formatting preserved exactly.
+      var x = String(text || "");
+      if (!onPartial || !x) return;
+      if (emittedLen >= x.length - 2) { emitPartial(x, true); return; }
+      var step = Math.max(18, Math.ceil(x.length / 40));
+      for (var i = emittedLen; i < x.length; i += step) {
+        emitPartial(x.slice(0, Math.min(x.length, i + step)), true);
+        await new Promise(function (r) { setTimeout(r, 24); });
+      }
+      emitPartial(x, true);
+    }
+    async function accept(text) {
+      var out = finish(text);
+      await typeOut(out);
+      return out;
+    }
+    // Show streamed text, but stop a reply early if it is clearly a
+    // refusal, a leaked key, or a repeat of earlier teaching — the
+    // next online route then answers instead.
+    function tokenGate(partial) {
+      var x = String(partial || "");
+      if (/\[key:|\bas an ai\b|i cannot help|i can only help with|trouble connecting|\boffline\b|muse spark|meta created|\bbereket\b/i.test(x)) {
+        throw new Error("bad-partial");
+      }
+      if (repeatCheck && x.length > 350 && x.length - lastSimCheck > 350) {
+        lastSimCheck = x.length;
+        if (similarityToPrevious(x, prevReplies).score > 0.55) throw new Error("repeat-partial");
+      }
+      emitPartial(x);
+    }
+    function sseDelta(line) {
+      var t = String(line || "").trim();
+      if (t.indexOf("data:") !== 0) return "";
+      var payload = t.slice(5).trim();
+      if (!payload || payload === "[DONE]") return "";
+      try {
+        var d = JSON.parse(payload);
+        var ch = d.choices && d.choices[0];
+        if (!ch) return "";
+        // Answer text only — never reasoning/thinking deltas.
+        var c = (ch.delta && ch.delta.content)
+          || (ch.message && ch.message.content) || ch.text || "";
+        if (Array.isArray(c)) {
+          return c.map(function (p) { return (p && (p.text || p.content)) || ""; }).join("");
+        }
+        return String(c || "");
+      } catch (e) { return ""; }
+    }
+    async function readSseText(res, onToken, armStall) {
+      if (!res.body || !res.body.getReader) {
+        var raw = await res.text(), acc0 = "";
+        String(raw).split("\n").forEach(function (line) { acc0 += sseDelta(line); });
+        if (onToken && acc0) onToken(acc0);
+        return acc0;
+      }
+      var reader = res.body.getReader(), decoder = new TextDecoder();
+      var buffer = "", acc = "";
+      try {
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          armStall(20000);
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (var i = 0; i < lines.length; i++) {
+            var delta = sseDelta(lines[i]);
+            if (delta) { acc += delta; if (onToken) onToken(acc); }
+          }
+        }
+      } catch (e) {
+        try { await reader.cancel(); } catch (e2) {}
+        throw e;
+      }
+      buffer += decoder.decode();
+      var last = sseDelta(buffer);
+      if (last) { acc += last; if (onToken) onToken(acc); }
+      return acc;
+    }
+    async function readStreamedText(res, onToken, armStall) {
+      if (!res.body || !res.body.getReader) {
+        var t = await res.text();
+        if (onToken && t) onToken(t);
+        return t;
+      }
+      var reader = res.body.getReader(), decoder = new TextDecoder(), acc = "";
+      try {
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          armStall(20000);
+          acc += decoder.decode(chunk.value, { stream: true });
+          if (onToken) onToken(acc);
+        }
+      } catch (e) {
+        try { await reader.cancel(); } catch (e2) {}
+        throw e;
+      }
+      acc += decoder.decode();
+      return acc;
+    }
+
+    // Online routes, fastest first. The first route is hedged: if it
+    // produces no token within 3.5s, the next provider starts in
+    // parallel and whichever types first wins (the loser is aborted).
+    // A repeat or a bad reply is sent back with correction feedback
+    // and a new angle. No artificial pauses anywhere.
+    async function callRoute(route, msgs, temperature, onToken, outerSignal, allowStream) {
       var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 45000) : null;
+      var signal = ctrl ? ctrl.signal : outerSignal;
+      function onOuterAbort() { if (ctrl) ctrl.abort(); }
+      if (outerSignal && ctrl) {
+        if (outerSignal.aborted) ctrl.abort();
+        else outerSignal.addEventListener("abort", onOuterAbort);
+      }
+      // No first byte in 12s, or no chunk for 20s while streaming:
+      // abandon this route so a faster one answers.
+      var stallTimer = null;
+      function armStall(ms) {
+        if (!ctrl) return;
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(function () { ctrl.abort(); }, ms);
+      }
+      armStall(12000);
       try {
         var res, text = "";
         if (route === 2) {
@@ -2486,8 +2739,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
               .map(function (m) { return m.role + ": " + m.content.slice(0, 900); }).join("\n\n").slice(-1400);
           res = await realFetch("https://text.pollinations.ai/" + encodeURIComponent(flat)
             + "?model=openai-fast&seed=" + Math.floor(Math.random() * 1000000000),
-            { signal: ctrl ? ctrl.signal : undefined });
-          text = res.ok ? String(await res.text()).trim() : "";
+            { signal: signal });
+          if (res.ok) text = await readStreamedText(res, onToken, armStall);
           if (/^\s*\{/.test(text)) text = "";
         } else {
           res = await realFetch(route === 0
@@ -2503,43 +2756,119 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
               model: route === 3 ? "default" : route === 4 ? "kilo-auto/free" : "openai-fast",
               messages: msgs,
               temperature: temperature,
-              seed: Math.floor(Math.random() * 1000000000)
+              seed: Math.floor(Math.random() * 1000000000),
+              stream: allowStream !== false
             }),
-            signal: ctrl ? ctrl.signal : undefined
+            signal: signal
           });
-          var data = await res.json().catch(function () { return {}; });
-          text = data && data.choices && data.choices[0] && data.choices[0].message
-            ? String(data.choices[0].message.content || "").trim() : "";
+          armStall(20000);
           if (!res.ok) {
+            // A provider that rejects streaming gets one plain retry.
+            if (allowStream !== false && (res.status === 400 || res.status === 404 || res.status === 422)) {
+              return await callRoute(route, msgs, temperature, onToken, outerSignal, false);
+            }
+            var errData = await res.json().catch(function () { return {}; });
             var wait = parseInt(res.headers.get("retry-after") || "", 10);
             if (!wait) {
-              var wm = JSON.stringify(data).match(/retry after (\d+)\s*s|wait (\d+) seconds/i);
+              var wm = JSON.stringify(errData).match(/retry after (\d+)\s*s|wait (\d+) seconds/i);
               wait = wm ? parseInt(wm[1] || wm[2], 10) : 0;
             }
             return { text: "", wait: wait > 0 && wait <= 35 ? wait : 0 };
           }
+          var ctype = (res.headers.get("content-type") || "").toLowerCase();
+          if (ctype.indexOf("text/event-stream") >= 0) {
+            text = await readSseText(res, onToken, armStall);
+          } else if (ctype.indexOf("application/json") >= 0) {
+            var data = await res.json().catch(function () { return {}; });
+            text = data && data.choices && data.choices[0] && data.choices[0].message
+              ? String(data.choices[0].message.content || "").trim() : "";
+          } else {
+            text = await readStreamedText(res, onToken, armStall);
+            if (/^\s*\{/.test(text)) {
+              try {
+                var parsed = JSON.parse(text);
+                text = parsed && parsed.choices && parsed.choices[0] && parsed.choices[0].message
+                  ? String(parsed.choices[0].message.content || "") : "";
+              } catch (e) { text = ""; }
+            }
+          }
         }
-        return { text: text, wait: 0 };
+        return { text: String(text || "").trim(), wait: 0 };
       } catch (e) {
         return { text: "", wait: 0 };
       } finally {
-        if (timer) clearTimeout(timer);
+        if (stallTimer) clearTimeout(stallTimer);
+        if (outerSignal && ctrl) outerSignal.removeEventListener("abort", onOuterAbort);
       }
+    }
+    async function hedgedPair(r1, r2, msgs, temperature) {
+      return await new Promise(function (resolve) {
+        var winner = 0, started2 = false, finished = 0, settled = false;
+        var ctrl1 = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var ctrl2 = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var hedgeTimer = null;
+        function settle(result) {
+          if (settled) return;
+          settled = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          resolve({ result: result, consumed: started2 ? 2 : 1 });
+        }
+        function claim(which) {
+          if (!winner) {
+            winner = which;
+            var loser = which === 1 ? ctrl2 : ctrl1;
+            if (loser) { try { loser.abort(); } catch (e) {} }
+          }
+          return winner === which;
+        }
+        function onToken(which) {
+          return function (partial) { if (claim(which)) tokenGate(partial); };
+        }
+        function onDone(which, result) {
+          finished++;
+          if (settled) return;
+          if (winner === which) { settle(result); return; }
+          if (!winner && result.text) { claim(which); settle(result); return; }
+          if (!winner) {
+            if (which === 1 && !started2) { start2(); return; }
+            if (finished >= (started2 ? 2 : 1)) settle(result);
+          }
+        }
+        function start2() {
+          if (started2 || settled) return;
+          started2 = true;
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          callRoute(r2, msgs, temperature, onToken(2), ctrl2 ? ctrl2.signal : null)
+            .then(function (r) { onDone(2, r); });
+        }
+        hedgeTimer = setTimeout(function () { if (!winner) start2(); }, 3500);
+        callRoute(r1, msgs, temperature, onToken(1), ctrl1 ? ctrl1.signal : null)
+          .then(function (r) { onDone(1, r); });
+      });
     }
 
     var plan = [4, 0, 3, 4, 1, 0];
     var best = null, bestScore = Infinity;
-    var deadline = Date.now() + 150000;
-    for (var attempt = 0; attempt < plan.length && Date.now() < deadline; attempt++) {
-      var result = await callRoute(plan[attempt], messages, explainMore ? 0.85 : 0.7);
+    var deadline = Date.now() + 120000;
+    for (var attempt = 0; attempt < plan.length && Date.now() < deadline;) {
+      emitPartial("", true);
+      lastSimCheck = 0;
+      var result, consumed = 1;
+      if (attempt === 0 && plan.length > 1) {
+        var hedged = await hedgedPair(plan[0], plan[1], messages, explainMore ? 0.85 : 0.7);
+        result = hedged.result; consumed = hedged.consumed;
+      } else {
+        result = await callRoute(plan[attempt], messages, explainMore ? 0.85 : 0.7, tokenGate, null);
+      }
       var text = result.text;
+      var isLast = attempt + consumed >= plan.length;
       if (text && !violates(text)) {
         var sim = repeatCheck ? similarityToPrevious(text, prevReplies) : { score: 0, repeated: [] };
         if (sim.score < bestScore) { bestScore = sim.score; best = text; }
-        if (sim.score <= 0.22) return finish(text);
+        if (sim.score <= 0.22) return await accept(text);
         // It repeats earlier teaching: reject it and retry online
-        // with the repeated sentences named and a different angle.
-        if (attempt < plan.length - 1) {
+        // with the repeated sentences named and a new angle.
+        if (!isLast) {
           messages = messages.concat([{ role: "user", content:
             "That reply repeated what you already explained"
             + (sim.repeated.length ? ", including: \"" + sim.repeated.join("\" \"") + "\"" : "")
@@ -2550,24 +2879,30 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             + ((explainMore || continueCmd || nextTopic)
               ? " End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'" : "")
           }]);
+          attempt += consumed;
           continue;
         }
-      } else if (text && attempt < plan.length - 1) {
+      } else if (text && !isLast) {
         messages = messages.concat([{ role: "user", content:
           "That reply did not answer my request correctly. Answer my last message itself, completely and directly, "
           + "in correct, simple words: do not substitute a related topic, do not ask me to add detail, "
           + "do not repeat previous replies, and follow the format rules for this request exactly." }]);
+        attempt += consumed;
         continue;
       }
-      if (attempt < plan.length - 1) {
-        var pause = result.wait ? result.wait * 1000 : (attempt === 0 ? 3000 : 6000);
-        await new Promise(function (r) { setTimeout(r, pause); });
+      attempt += consumed;
+      if (attempt < plan.length) {
+        // No sitting idle: a rate-limit wait belongs to that one
+        // provider, so the next provider starts almost at once.
+        emitPartial("", true);
+        await new Promise(function (r) { setTimeout(r, 250); });
       }
     }
     // The least-repeating online reply, if it is close enough to fresh.
-    if (best && bestScore <= 0.45) return finish(best);
+    if (best && bestScore <= 0.45) { emitPartial("", true); return await accept(best); }
     // Every online route failed or kept repeating: ask to try again.
     // Never a canned or local answer, and never the word for it.
+    emitPartial("", true);
     return inAmharic
       ? "ይቅርታ ጓደኛዬ፣ አሁን መገናኘት እየከበደኝ ነው። እባክህ ትንሽ ቆይተህ እንደገና ላክልኝ፣ ወዲያውኑ እመልስልሃለሁ። 😊"
       : "Sorry friend, I'm having trouble connecting right now. Please send that again in a moment and I'll answer you right away. 😊";
@@ -2975,7 +3310,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         return new Response(JSON.stringify({ data: data }), { status: 200, headers: { "content-type": "application/json" } });
       } catch (e) {
         saveMerged(db, snapshotRaw);
-        return new Response(JSON.stringify({ error: e.message || "Something went wrong." }), { status: 200, headers: { "content-type": "application/json" } });
+        // 400 (not 200) so the app shows the real message — wrong
+        // password, blocked account, duplicate email — instead of a
+        // generic "could not confirm the result" error.
+        return new Response(JSON.stringify({ error: e.message || "Something went wrong." }), { status: 400, headers: { "content-type": "application/json" } });
       }
     }
     return realFetch(input, init);
@@ -2996,7 +3334,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.fde68120.js",
+    core: "assets/core.8d425c68.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
