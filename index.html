@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.16" />
+<meta name="reduog-build" content="2026-12-16.17" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.72678a30.js" />
+<link rel="preload" as="script" href="assets/core.eb1e60d7.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -151,7 +151,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.16";
+  var BUILD = "2026-12-16.17";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1020,20 +1020,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     email = String(email || "").trim().toLowerCase();
     return db.accounts.find(function (a) { return a.email === email; }) || null;
   }
-  // Stream is NEVER guessed. Only the registration record (kyc.stream,
-  // chosen at sign-up / set by admin / restored from Firebase) confirms
-  // a student's stream. A profile-only stream may be an old defaulted
-  // value, so it stays unconfirmed until the Firebase profile is
-  // fetched and checked on login / reopen (fetchConfirmedStream).
+  // Stream comes automatically from the sign-up data: sign-up saves it
+  // in the registration (kyc.stream) and the profile, and both sync to
+  // Firebase. Login silently uses that stream and opens the Library at
+  // once with exactly the student's own subjects — it never blocks or
+  // errors on stream confirmation. An old/missing on-device stream is
+  // repaired silently in the background from Firebase (account doc,
+  // registry mirror, admin override) and the screen refreshes in place.
   function validStream(v) { return v === "natural" || v === "social" ? v : ""; }
   function confirmedStream(a) { return a ? validStream(a.kyc && a.kyc.stream) : ""; }
-  function streamError() {
-    return new Error("We couldn't confirm your stream (Natural or Social Science) for this account yet. " +
-      "Check your connection, then sign in again — your Library opens with exactly your stream's subjects once it is confirmed. " +
-      "If this keeps happening, contact the Remedial UOG 2019 team.");
+  function effectiveStream(a) {
+    return confirmedStream(a) || validStream(a && a.profile && a.profile.stream) || "natural";
   }
   function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll,
-    stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a) }; }
+    stream: effectiveStream(a), streamConfirmed: true }; }
   function log(a, type, detail, subject, correct, durationSecs) {
     a.activity.unshift({ type: type, detail: detail || "", subject: subject || "", correct: correct == null ? null : !!correct, durationSecs: durationSecs == null ? null : durationSecs, createdAt: now() });
     a.activity = a.activity.slice(0, 300);
@@ -1042,7 +1042,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function defaultProfile(a) {
     return {
       name: (a.kyc && a.kyc.fullName) || a.email.split("@")[0] || "Student",
-      stream: confirmedStream(a), examYear: "2019", studyTime: "20:00",
+      stream: effectiveStream(a), examYear: "2019", studyTime: "20:00",
       morningReminder: true, sessionReminder: true, streakReminder: true,
       language: "en", theme: "light", scheduleSubjects: [], scheduleDays: [],
       scheduleEndTime: "", sessionMins: 120, scheduleTheme: "green", schedulePinnedUnit: ""
@@ -1056,11 +1056,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function ensureProfile(a) {
     if (!a.profile && a.role !== "admin") a.profile = defaultProfile(a);
     if (a.profile) {
-      // Persisted profile always carries the exact confirmed stream;
-      // a stale/conflicting profile stream is repaired from registration.
+      // Profile carries the sign-up stream; a stale/conflicting value
+      // is repaired from registration. Only a truly missing stream
+      // falls back to the previous Natural default until the silent
+      // background repair restores the exact stream from Firebase.
       var cs = confirmedStream(a);
       if (cs) a.profile.stream = cs;
-      else if (!validStream(a.profile.stream)) a.profile.stream = "";
+      else if (!validStream(a.profile.stream)) a.profile.stream = "natural";
     }
   }
   function startSession(db, a) {
@@ -1179,6 +1181,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var sess = await withTimeout(fbEnsure(email, password, create, false), 9000);
     if (sess) {
       await withTimeout(ensureStudentSync(load(), email, true), 25000);
+      var afterPull = find(load(), email);
+      if (afterPull && afterPull.role !== "admin" && !confirmedStream(afterPull)) {
+        await withTimeout(fetchConfirmedStream(email), 25000);
+      }
       await withTimeout(studentPush(email), 12000);
     } else {
       // Offline / unreachable at login: queue it — the online, launch
@@ -1860,18 +1866,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return st.pulling;
   }
 
-  // Fetch the Firebase profile and confirm the exact stream BEFORE
-  // subjects are shown. Used on login and on reopen whenever the
-  // on-device stream is missing, invalid, profile-only (possibly an
-  // old guessed default) or conflicting. A confirmed cached stream
-  // never waits for this — login/reopen stay instant, offline too.
+  // Silent background repair for an old/missing on-device stream:
+  // fetch the Firebase profile (account doc, then registry mirror and
+  // admin override) and restore the exact sign-up stream. This is
+  // NEVER awaited by login/reopen and never blocks or errors — the
+  // Library is already open; when the repair lands the screen
+  // refreshes in place with exactly the student's own subjects.
   async function fetchConfirmedStream(email) {
     email = String(email || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL) return null;
     var cur = find(load(), email);
     if (cur && confirmedStream(cur)) { ensureProfile(cur); return cur; }
     var st = syncState[email] || (syncState[email] = {});
-    if (st.streamFetchAt && Date.now() - st.streamFetchAt < 15000) return null;
+    if (st.streamFetchAt && Date.now() - st.streamFetchAt < 60000) return null;
     st.streamFetchAt = Date.now();
     var sess = await fbSessionFor(email, false);
     if (!sess) return null;
@@ -1900,18 +1907,6 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     } catch (e) {}
     return null;
   }
-  // Merge a fetched/confirmed account into the action's account copy,
-  // preserving this device's password hash.
-  function adoptFetched(a, fetched) {
-    if (!fetched) return a;
-    var salt = a.salt, hash = a.hash, pwAt = a.passwordUpdatedAt || 0;
-    mergeAccount(a, accountSnapshot(fetched), fetched.syncUpdatedAt || 0);
-    if (hash) { a.salt = salt; a.hash = hash; }
-    a.passwordUpdatedAt = Math.max(pwAt, a.passwordUpdatedAt || 0);
-    ensureProfile(a);
-    return a;
-  }
-
   // Pull (merge newest, union progress/notes/chats/mock — nothing
   // local is lost) then push the merged state, clearing the durable
   // offline queue. Runs automatically on launch, login, internet
@@ -1929,6 +1924,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var sess = await fbSessionFor(email, false);
         if (!sess) { markPendingSync(email); return false; }
         await withTimeout(ensureStudentSync(load(), email, true), 25000);
+        var afterSync = find(load(), email);
+        if (afterSync && afterSync.role !== "admin" && !confirmedStream(afterSync)) {
+          await withTimeout(fetchConfirmedStream(email), 25000);
+        }
         var ok = await withTimeout(studentPush(email), 15000);
         st.lastSyncNowAt = Date.now();
         refreshUi();
@@ -3282,37 +3281,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         a.passwordUpdatedAt = Date.now();
         ensureProfile(a);
         if (a.blocked) throw new Error(BLOCKED);
-        if (!confirmedStream(a)) {
-          // New phone / APK / cleared cache: check the user's stream
-          // from Firebase BEFORE entering, so the Library opens with
-          // exactly their subjects — never a guessed stream. A
-          // confirmed cached stream skips this and enters instantly.
-          var fetchedIn = await fetchConfirmedStream(email);
-          if (!fetchedIn) throw streamError();
-          adoptFetched(a, fetchedIn);
-          if (a.blocked) throw new Error(BLOCKED);
-        }
         log(a, "signed_in", email);
         var tokenIn = startSession(db, a);
-        // Stream confirmed: enter now (Library, own stream). Remaining
-        // cloud restore/push continues silently in the background.
+        // Enter now (Library, own stream from sign-up/profile). Cloud
+        // restore — including silent stream repair if this device had
+        // none — continues in the background and refreshes in place.
         backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, false); });
         return { token: tokenIn, account: accountOut(a) };
       }
-      if (!confirmedStream(a)) {
-        // Cached account without a confirmed stream (missing/stale/
-        // old guessed default): verify with Firebase and fetch the
-        // exact stream before showing any subjects.
-        var fbSessLocal = await withTimeout(fbEnsure(email, args.password, true, false), 9000);
-        var fetchedLocal = fbSessLocal ? await fetchConfirmedStream(email) : null;
-        if (!fetchedLocal) throw streamError();
-        adoptFetched(a, fetchedLocal);
-        if (a.blocked) throw new Error(BLOCKED);
-      }
-      // Local sign-in with confirmed stream: password already verified
-      // on this device, so enter immediately (Library, own stream,
-      // works offline). Firebase merge + queued push run silently in
-      // the background and refresh the screen in place when they land.
+      // Local sign-in: password already verified on this device, so
+      // enter immediately (Library, own stream from sign-up/profile,
+      // works offline). Firebase merge, silent stream repair and the
+      // queued push run in the background and refresh in place.
       log(a, "signed_in", email);
       var tokenLocal = startSession(db, a);
       backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, true); });
@@ -3343,18 +3323,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           refreshToken: existingSess && existingSess.email === email ? existingSess.refreshToken : "",
           expiresAt: Date.now() + 50 * 60 * 1000 });
       }
-      if (!confirmedStream(a)) {
-        // Sign-in without a confirmed on-device stream: fetch the
-        // Firebase profile first; subjects never open on a guess.
-        var fetchedFb = await fetchConfirmedStream(email);
-        if (!fetchedFb) throw streamError();
-        adoptFetched(a, fetchedFb);
-        if (a.blocked) throw new Error(BLOCKED);
-      }
+      // Enter at once with the sign-up/profile stream; the background
+      // sync below silently repairs an old/missing stream from
+      // Firebase and refreshes the Library in place.
       log(a, "signed_in", email);
       var tokenFb = startSession(db, a);
       backgroundIdle(async function () {
         await withTimeout(ensureStudentSync(load(), email, true), 25000);
+        var afterFb = find(load(), email);
+        if (afterFb && !confirmedStream(afterFb)) {
+          await withTimeout(fetchConfirmedStream(email), 25000);
+        }
         await withTimeout(studentPush(email), 12000);
         refreshUi();
       });
@@ -3409,25 +3388,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       try { a = requireAccount(db, args.token); }
       catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
       ensureProfile(a);
-      if (a.role !== "admin" && !confirmedStream(a)) {
-        // Reopen/refresh with missing/stale stream: fetch the Firebase
-        // profile before any subjects are shown (core shows only a
-        // checking screen until streamConfirmed). Confirmed cached
-        // stream returns instantly, offline included.
-        var fetchedState = await fetchConfirmedStream(a.email);
-        if (fetchedState) adoptFetched(a, fetchedState);
-        if (a.blocked) return Object.assign({}, empty, { blocked: true });
-      }
+      // Reopen/refresh returns instantly with the sign-up/profile
+      // stream (offline included); the fetch wrapper's background sync
+      // silently repairs an old/missing stream and refreshes in place.
       try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
       return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
-        stream: confirmedStream(a), streamConfirmed: a.role === "admin" || !!confirmedStream(a),
+        stream: effectiveStream(a), streamConfirmed: true,
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     },
     saveProfile: async function (db, args) {
       var a = requireAccount(db, args.token);
       var p = Object.assign({}, args); delete p.token;
       if (confirmedStream(a)) { p.name = a.kyc.fullName; p.stream = confirmedStream(a); }
-      else p.stream = validStream(a.profile && a.profile.stream);
+      else p.stream = effectiveStream(a);
       a.profile = p; a.profileUpdatedAt = Date.now(); log(a, "profile_saved", p.name); scheduleStudentPush(a.email);
       return { ok: true };
     },
@@ -3626,10 +3599,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
       ensureProfile(a);
       try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
-      // Unconfirmed stream: core shows only the checking screen (no
-      // subjects) while getState fetches the Firebase profile.
+      // First paint is already the Library with the student's own
+      // subjects; background sync repairs an old/missing stream.
       return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
-        stream: confirmedStream(a), streamConfirmed: a.role === "admin" || !!confirmedStream(a),
+        stream: effectiveStream(a), streamConfirmed: true,
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     };
   } catch (e) {}
@@ -3691,7 +3664,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.72678a30.js",
+    core: "assets/core.eb1e60d7.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
