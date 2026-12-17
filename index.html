@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.8" />
+<meta name="reduog-build" content="2026-12-17.9" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.b513a00c.js" />
+<link rel="preload" as="script" href="assets/core.3ce038ac.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.8";
+  var BUILD = "2026-12-17.9";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -2075,8 +2075,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       function (c) { c.chats = c.chats.slice(0, 15).map(function (ch) {
         var copy = clone(ch); copy.messages = (copy.messages || []).slice(-80); return copy; }); }
     ]);
-    var notes = fitCloud({ notes: extras.notes, deleted: meta.noteDeleted }, [
-      function (c) { c.notes = c.notes.slice(0, 200); }
+    // Cloud copy only: if notes ever outgrow one cloud doc, pinned and
+    // most-recently-edited notes are kept first. The on-device list is
+    // never trimmed, reordered or edited by this.
+    var notesForCloud = (extras.notes || []).slice().sort(function (x, y) {
+      var pin = ((y && y.pinned ? 1 : 0) - (x && x.pinned ? 1 : 0));
+      if (pin) return pin;
+      return ((Date.parse(y && y.updatedAt) || (y && y.updatedAt) || 0) -
+              (Date.parse(x && x.updatedAt) || (x && x.updatedAt) || 0));
+    });
+    var notes = fitCloud({ notes: notesForCloud, deleted: meta.noteDeleted }, [
+      function (c) { c.notes = c.notes.slice(0, 200); },
+      function (c) { c.notes = c.notes.slice(0, 100); }
     ]);
     var mock = { history: extras.mockHistory, progress: extras.mockProgress,
       examsUi: extras.examsUi, progressUpdatedAt: meta.mockProgress || 0 };
@@ -5685,7 +5695,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.b513a00c.js",
+    core: "assets/core.3ce038ac.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
