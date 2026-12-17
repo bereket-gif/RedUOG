@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.9" />
+<meta name="reduog-build" content="2026-12-17.10" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.3ce038ac.js" />
+<link rel="preload" as="script" href="assets/core.67e65a1d.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.9";
+  var BUILD = "2026-12-17.10";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -631,6 +631,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 @keyframes buro-blink{0%,55%{opacity:1}56%,100%{opacity:0}}
 .buro-new-text{position:absolute;right:1rem;bottom:5.75rem;z-index:30}
 @media (prefers-reduced-motion:reduce){.buro-dots span,.buro-caret{animation:none}}</style>
+<style>/* Note read-mode bottom actions (Delete / Edit / Share): sticks above the bottom nav on phones, near the bottom on desktop. */
+.reduog-note-actions{position:sticky;bottom:calc(4.75rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:10}
+@media (min-width:1024px){.reduog-note-actions{bottom:1rem}}</style>
 <style>/* Mock exam utilities (not in the original bundle CSS) */.items-end{align-items:flex-end}.max-h-72{max-height:18rem}.tabular-nums{font-variant-numeric:tabular-nums}.bg-black\/50{background-color:rgb(0 0 0/.5)}.bg-\[\#FFF8E8\]{background-color:#FFF8E8}.\!px-4{padding-left:1rem!important;padding-right:1rem!important}.\!px-5{padding-left:1.25rem!important;padding-right:1.25rem!important}.\!py-2\.5{padding-top:.625rem!important;padding-bottom:.625rem!important}.\!py-3{padding-top:.75rem!important;padding-bottom:.75rem!important}@media (min-width:640px){.sm\:items-center{align-items:center}}</style>
 <style>/* Admin announcement / presence utilities (not in the original bundle CSS) */.bg-white\/5{background-color:rgb(255 255 255/.05)}.max-h-96{max-height:24rem}.object-contain{object-fit:contain}.object-cover{object-fit:cover}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}@media(min-width:640px){.sm\:flex-row{flex-direction:row}}@media(min-width:1280px){.xl\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}</style>
 <style>/* Admin control centre (admin panel only) */
@@ -5695,7 +5698,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.3ce038ac.js",
+    core: "assets/core.67e65a1d.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
