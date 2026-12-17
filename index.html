@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.14" />
+<meta name="reduog-build" content="2026-12-17.15" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.14";
+  var BUILD = "2026-12-17.15";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1420,8 +1420,57 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // Last known admin-cloud state, for the admin banner + diagnostics.
   var cloudStatus = { adminAuth: null, adminAuthError: "", registryReadable: null,
     usersReadable: null, ownDocReadable: null, liveReadable: null, lastError: "",
-    failSince: 0, studentsFromCloud: 0, lastAdminPullAt: 0 };
+    failSince: 0, studentsFromCloud: 0, lastAdminPullAt: 0, lastOkAt: 0 };
   try { window.__reduogCloud = cloudStatus; } catch (e) {}
+  // Cloud governor: the free Firestore quota is shared by every
+  // student + the admin panel, so polling must never burn it and a
+  // failure must never turn into a retry storm (that is what killed
+  // the live connection and raised the old "could not reach admin
+  // cloud" banner). One success clears the gate; quota (429) pauses
+  // polling minutes at a time, network/server failures seconds at a
+  // time, both doubling. Cached/on-device data keeps showing the
+  // whole time, and coming back online, refocusing the app or
+  // tapping the live chip probes again instantly.
+  var cloudGate = { pausedUntil: 0, failStreak: 0, quotaStreak: 0, lastFailAt: 0 };
+  try { window.__reduogCloudGate = cloudGate; } catch (e) {}
+  function cloudPaused() { return Date.now() < cloudGate.pausedUntil; }
+  function cloudProbeNow() { cloudGate.pausedUntil = 0; }
+  function cloudRetryDelay(base) {
+    return Math.max(base || 30000, cloudGate.pausedUntil - Date.now() + 1000);
+  }
+  function noteCloudOk() {
+    cloudStatus.lastOkAt = Date.now();
+    cloudGate.failStreak = 0;
+    cloudGate.quotaStreak = 0;
+    cloudGate.pausedUntil = 0;
+  }
+  function noteCloudFail(kind) {
+    // One outage fails several parallel reads at once; count it
+    // once, so a single flaky moment pauses seconds, not a minute.
+    if (Date.now() - cloudGate.lastFailAt < 1500) return;
+    cloudGate.lastFailAt = Date.now();
+    var delay;
+    if (kind === "quota") {
+      cloudStatus.lastError = "quota";
+      delay = Math.min(120000 * Math.pow(2, cloudGate.quotaStreak), 1800000);
+      cloudGate.quotaStreak++;
+    } else {
+      if (kind === "network" && cloudStatus.lastError !== "quota") {
+        cloudStatus.lastError = "network";
+      }
+      delay = Math.min(5000 * Math.pow(2, cloudGate.failStreak), 60000);
+      cloudGate.failStreak++;
+    }
+    delay = Math.round(delay * (0.85 + Math.random() * 0.3));
+    cloudGate.pausedUntil = Math.max(cloudGate.pausedUntil, Date.now() + delay);
+  }
+  function noteFsStatus(status) {
+    if (status >= 200 && status < 300 || status === 404) noteCloudOk();
+    else if (status === 429) noteCloudFail("quota");
+    else if (status >= 500) noteCloudFail("server");
+    // 401/403: server reached, access refused for that one path —
+    // neither proof the cloud is live nor a reason to pause it.
+  }
   // Refresh the visible screen in place (same tab/view) once background
   // data arrives — cloud merge or study/mock parts. Local data is shown
   // immediately; exact merged data replaces it without a loading page.
@@ -1793,16 +1842,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     try { out.data = JSON.parse(text); } catch (e) { out.missing = true; }
     return out;
   }
-  async function fsGet(path, sess, retried) {
+  async function fsGet(path, sess) {
+    // No instant retry: the live check / sync scheduler retries with
+    // backoff, so one flaky moment costs one read, never two.
     try {
       var res = await timedFetch(fsUrl(path), { headers: { authorization: "Bearer " + sess.idToken } });
+      noteFsStatus(res.status);
       if (res.status === 404) return { missing: true };
-      if (!res.ok) return { denied: true, status: res.status };
+      if (!res.ok) return { denied: true, status: res.status,
+        quota: res.status === 429 };
       var doc = await res.json().catch(function () { return {}; });
       return parseFsDoc(doc);
     } catch (e) {
-      if (!retried) return fsGet(path, sess, true);
-      return { denied: true, offline: true };
+      noteCloudFail("network");
+      return { denied: true, offline: true, status: 0 };
     }
   }
   // Tiny change check: fetch only the updatedAt field of a document.
@@ -1810,11 +1863,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     try {
       var res = await timedFetch(fsUrl(path) + "?mask.fieldPaths=updatedAt",
         { headers: { authorization: "Bearer " + sess.idToken } });
+      noteFsStatus(res.status);
+      fsGetUpdatedAt.lastStatus = res.status;
+      if (res.status === 404) return 0;
       if (!res.ok) return null;
       var doc = await res.json().catch(function () { return {}; });
       var fields = doc.fields || {};
       return fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0;
-    } catch (e) { return null; }
+    } catch (e) {
+      fsGetUpdatedAt.lastStatus = 0;
+      noteCloudFail("network");
+      return null;
+    }
   }
   // Only documents changed since a watermark (admin live check), so
   // the panel follows every student's progress/profile/AD-seen in
@@ -1835,14 +1895,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
         body: JSON.stringify(body) });
       fsQueryChanged.lastStatus = res.status;
+      noteFsStatus(res.status);
       if (!res.ok) return null;
       var rows = await res.json().catch(function () { return []; });
       if (!Array.isArray(rows)) return null;
       return rows.filter(function (r) { return r && r.document; })
         .map(function (r) { return parseFsDoc(r.document); });
-    } catch (e) { fsQueryChanged.lastStatus = 0; return null; }
+    } catch (e) {
+      fsQueryChanged.lastStatus = 0;
+      noteCloudFail("network");
+      return null;
+    }
   }
-  async function fsPatch(path, sess, obj, updatedAt, keepalive, retried) {
+  async function fsPatch(path, sess, obj, updatedAt, keepalive) {
     var text = JSON.stringify(obj);
     var fields = { updatedAt: { integerValue: String(updatedAt || Date.now()) },
       email: { stringValue: String(sess.email || "") }, v: { integerValue: "1" } };
@@ -1856,52 +1921,42 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
         body: JSON.stringify({ fields: fields })
       });
-      if (!res.ok && res.status >= 500 && !retried) {
-        return fsPatch(path, sess, obj, updatedAt, keepalive, true);
-      }
+      noteFsStatus(res.status);
+      fsPatch.lastStatus = res.status;
       return res.ok;
     } catch (e) {
-      if (!retried) return fsPatch(path, sess, obj, updatedAt, keepalive, true);
+      fsPatch.lastStatus = 0;
+      noteCloudFail("network");
       return false;
     }
   }
-  // List every document id in a collection (paginated, so the admin
-  // panel is not capped at the first page of students).
-  // Returns null when the rules deny the list, [] when it is empty.
-  async function fsList(path, sess) {
-    // One transient failure (slow phone network, 5xx) must not mark
-    // the whole admin cloud "not connected": retry once, and record
-    // whether the final failure was a refusal (401/403) or the
-    // connection, so the banner can say which — honestly.
-    for (var attempt = 0; attempt < 2; attempt++) {
-      var ids = [], pageToken = "";
-      try {
-        for (var page = 0; page < 50; page++) {
-          var url = fsUrl(path) + "?pageSize=300" +
-            (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
-          var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
-          fsList.lastStatus = res.status;
-          if (!res.ok) {
-            if (page > 0) return ids;
-            if ((res.status === 401 || res.status === 403) || attempt === 1) return null;
-            break; // transient: retry the whole list once
-          }
-          var data = await res.json().catch(function () { return {}; });
-          (data.documents || []).forEach(function (d) {
-            var id = String(d.name || "").split("/").pop();
-            if (id) ids.push(decodeURIComponent(id));
-          });
-          pageToken = data.nextPageToken || "";
-          if (!pageToken) return ids;
-        }
-        if (ids.length) return ids;
-      } catch (e) {
-        fsList.lastStatus = 0;
-        if (ids.length) return ids;
-        if (attempt === 1) return null;
+  // List every document in a collection (paginated, so the admin
+  // panel is not capped at the first page of students). The list
+  // response already carries each document's contents, so callers
+  // use them directly — re-reading every student again one by one
+  // doubled the quota cost of every admin pull. Returns null when
+  // the read fails (refused, quota or connection), [] when empty.
+  async function fsListDocs(path, sess) {
+    var docs = [], pageToken = "";
+    try {
+      for (var page = 0; page < 50; page++) {
+        var url = fsUrl(path) + "?pageSize=300" +
+          (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+        var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
+        fsListDocs.lastStatus = res.status;
+        noteFsStatus(res.status);
+        if (!res.ok) return docs.length ? docs : null;
+        var data = await res.json().catch(function () { return {}; });
+        (data.documents || []).forEach(function (d) { docs.push(parseFsDoc(d)); });
+        pageToken = data.nextPageToken || "";
+        if (!pageToken) return docs;
       }
+      return docs.length ? docs : null;
+    } catch (e) {
+      fsListDocs.lastStatus = 0;
+      noteCloudFail("network");
+      return docs.length ? docs : null;
     }
-    return null;
   }
   async function mapBatch(items, size, fn) {
     var out = new Array(items.length);
@@ -2238,7 +2293,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!st0.pullOk) {
         markPendingSync(email);
         clearTimeout(pushTimers[email]);
-        pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); }, 10000);
+        pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); },
+          cloudRetryDelay(30000));
         return false;
       }
     }
@@ -2287,10 +2343,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (!ok) markPendingSync(email);
     if (!ok) {
       st.retries = (st.retries || 0) + 1;
-      if (st.retries <= 6) {
+      if (st.retries <= 12) {
         clearTimeout(pushTimers[email]);
         pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); },
-          Math.min(8000 * st.retries, 45000));
+          cloudRetryDelay(Math.min(15000 * st.retries, 300000)));
       }
     } else st.retries = 0;
     if (ok) {
@@ -2401,7 +2457,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     clearTimeout(pushTimers[email]);
     pushTimers[email] = setTimeout(function () {
       studentPush(email).catch(function () {});
-    }, 600);
+    }, 1500);
   }
   // Pull once per page load (sign-in / refresh), merge, then push the merge.
   async function ensureStudentSync(db, email, force) {
@@ -2417,7 +2473,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var a = await studentPull(db, email, sess);
         if (!a) {
           st.pulledAt = 0;
-          setTimeout(function () { ensureStudentSync(load(), email, true); }, 10000);
+          setTimeout(function () {
+            if (!cloudPaused()) ensureStudentSync(load(), email, true);
+            else setTimeout(function () { ensureStudentSync(load(), email, true); },
+              cloudRetryDelay(30000));
+          }, cloudRetryDelay(30000));
           return null;
         }
         // Awaited: a block/reset/edit by the admin must be applied
@@ -2973,7 +3033,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       annState.queue.unshift(ann);
       annState.showing = false;
       annState.lastCheckAt = 0;
-      setTimeout(function () { checkAnnouncements(email, true); }, 30000);
+      setTimeout(function () { checkAnnouncements(email, true); }, cloudRetryDelay(30000));
       return;
     }
     var kind = annKind(ann.kind);
@@ -3107,6 +3167,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // open, a tiny presence doc under their own Firebase account is
   // refreshed, so the admin panel can show "Online now" and the exact
   // last-active time. Closing / hiding the app marks them offline.
+  var presenceLastWrite = {};
   async function presenceHeartbeat(email, online, keepalive) {
     email = String(email || currentSessionEmail() || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL) return;
@@ -3116,16 +3177,24 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var a = find(db, email);
       if (a && a.role !== "admin") {
         a.lastSeenAt = nowMs;
-        a.onlineUntil = online ? nowMs + 90000 : nowMs;
+        a.onlineUntil = online ? nowMs + 150000 : nowMs;
         save(db);
       }
     } catch (e) {}
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    // One presence write a minute is plenty (the stamp stays valid
+    // for 150s); writing every 30s from every student burned the
+    // shared write quota for no visible gain. Going offline still
+    // writes at once, unless the cloud gate is paused — the stamp
+    // then simply expires on its own.
+    if (online && nowMs - (presenceLastWrite[email] || 0) < 55000) return;
+    if (cloudPaused()) return;
     try {
       var sess = await fbSessionFor(email, false);
       if (!sess) return;
+      presenceLastWrite[email] = nowMs;
       await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/presence", sess,
-        { email: email, lastSeenAt: nowMs, onlineUntil: online ? nowMs + 90000 : nowMs },
+        { email: email, lastSeenAt: nowMs, onlineUntil: online ? nowMs + 150000 : nowMs },
         nowMs, !!keepalive);
     } catch (e) {}
   }
@@ -3138,17 +3207,26 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // progress and every other field stay exactly as they are, and a
   // stale override older than the last applied one can never re-unlock
   // a student the admin already locked back.
-  var unlockLiveState = { checking: false, lastAt: 0, tick: 0, filesHash: "" };
+  var unlockLiveState = { checking: false, lastAt: 0, tick: 0, filesHash: "",
+    nextAt: 0, lastChangeAt: 0, lastOverrideAt: 0, lastLiveDocAt: 0 };
   async function checkStudentLive(email, force) {
     email = String(email || currentSessionEmail() || "").toLowerCase();
     if (!email || email === ADMIN_EMAIL || unlockLiveState.checking) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    if (!force && Date.now() - unlockLiveState.lastAt < 1500) return;
+    if (cloudPaused()) return;
+    if (!force && Date.now() < unlockLiveState.nextAt) return;
     if (!liveLeader(email)) return;
     unlockLiveState.checking = true;
     unlockLiveState.lastAt = Date.now();
     unlockLiveState.tick++;
+    // Fast while things are changing (and just after opening), then
+    // a calm pace: lock/unlock, AD and block still land within
+    // seconds, but an idle open app no longer spends the shared
+    // quota that every other student needs to stay live.
+    var pace = (Date.now() - unlockLiveState.lastChangeAt < 120000 ||
+      unlockLiveState.tick <= 15) ? 4000 : 10000;
+    unlockLiveState.nextAt = Date.now() + pace;
     try {
       if (!validStudentSession(email)) return;
       var sess = await fbSessionFor(email, false);
@@ -3156,10 +3234,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         await checkLocalAnnouncements(email).catch(function () {});
         return;
       }
-      var wantLiveIndex = force || unlockLiveState.tick % 2 === 0;
+      // One read per tick: the shared files doc carries lock state,
+      // announcements, APK lock and library files. The per-student
+      // override (block/profile/reset) and the own-account live
+      // index change rarely, so they ride along once a minute /
+      // every 20 seconds instead of on every tick.
+      var nowMs = Date.now();
+      var wantOverride = force || nowMs - unlockLiveState.lastOverrideAt > 60000;
+      var wantLiveIndex = force || nowMs - unlockLiveState.lastLiveDocAt > 20000;
+      if (wantOverride) unlockLiveState.lastOverrideAt = nowMs;
+      if (wantLiveIndex) unlockLiveState.lastLiveDocAt = nowMs;
       var results = await Promise.all([
         fsGet("reduogAdmin/files", sess),
-        fsGet(overrideDocPath(email), sess),
+        wantOverride ? fsGet(overrideDocPath(email), sess) : Promise.resolve(null),
         wantLiveIndex
           ? fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/live", sess)
           : Promise.resolve(null)
@@ -3174,7 +3261,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // Admin override first (block/profile/reset/delete/unlock),
       // then the shared lock state — newest unlockAllAt always wins,
       // so the screen is exactly locked or exactly unlocked.
-      if (ovDoc.data && ovDoc.data.override) {
+      if (ovDoc && ovDoc.data && ovDoc.data.override) {
         await applyOverride(db, a, ovDoc.data.override);
       }
       var annList = null;
@@ -3208,6 +3295,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var after = JSON.stringify([a.unlockAll, a.unlockAllAt, a.blocked,
         a.profileUpdatedAt, a.passwordUpdatedAt, db.files.map(function (f) { return f.id; })]);
       if (before !== after) {
+        unlockLiveState.lastChangeAt = Date.now();
         a.syncUpdatedAt = Date.now();
         saveMerged(db, snapshotRaw);
         try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
@@ -3242,18 +3330,33 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return checkStudentLive(email, false);
   }
 
-  var adminLiveState = { checking: false, lastAt: 0, tick: 0,
-    registryWatermark: 0, registryHashes: {},
-    presenceWatermark: 0, presenceHashes: {} };
+  // Watermarks start at "just before the panel opened": the full
+  // pull brings every existing student, the live check only needs
+  // what changes from now on — querying from zero re-read the whole
+  // registry (up to 100 documents) on the first tick.
+  var adminLiveState = { checking: false, lastAt: 0, tick: 0, nextAt: 0,
+    registryWatermark: Date.now() - 120000, registryHashes: {},
+    presenceWatermark: Date.now() - 120000, presenceHashes: {},
+    lastPresenceAt: 0, lastAdminDocAt: 0, lastChangeAt: 0 };
   async function checkAdminLive(force) {
     if (adminLiveState.checking) return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      updateAdminCloudBanner();
+      return;
+    }
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (currentSessionEmail() !== ADMIN_EMAIL) return;
-    if (!force && Date.now() - adminLiveState.lastAt < 1500) return;
+    if (cloudPaused()) { updateAdminCloudBanner(); return; }
+    if (!force && Date.now() < adminLiveState.nextAt) return;
     if (!liveLeader(ADMIN_EMAIL)) return;
     adminLiveState.checking = true;
     adminLiveState.lastAt = Date.now();
+    // Fast while students are changing (and just after opening),
+    // calmer when the panel is idle — same live feel, half the
+    // shared-quota spend of an all-day open panel.
+    adminLiveState.nextAt = Date.now() +
+      ((Date.now() - adminLiveState.lastChangeAt < 120000 ||
+        adminLiveState.tick <= 15) ? 4000 : 8000);
     adminLiveState.tick++;
     try {
       var sess = await fbSessionFor(ADMIN_EMAIL, true);
@@ -3268,14 +3371,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         updateAdminCloudBanner();
         return;
       }
-      var wantPresence = force || adminLiveState.tick % 5 === 0;
-      var wantAdminDoc = force || adminLiveState.tick % 2 === 0;
+      var nowMs = Date.now();
+      var wantPresence = force || nowMs - adminLiveState.lastPresenceAt > 15000;
+      var wantAdminDoc = force || nowMs - adminLiveState.lastAdminDocAt > 15000;
+      if (wantPresence) adminLiveState.lastPresenceAt = nowMs;
+      if (wantAdminDoc) adminLiveState.lastAdminDocAt = nowMs;
+      // A 5-second overlap (not 30) catches late-arriving writes
+      // without re-reading every recently-changed student on every
+      // tick — each returned document costs a quota read.
       var results = await Promise.all([
         fsQueryChanged("reduogRegistry", sess,
-          Math.max(0, adminLiveState.registryWatermark - 30000), false),
+          Math.max(0, adminLiveState.registryWatermark - 5000), false),
         wantPresence
           ? fsQueryChanged("sync", sess,
-              Math.max(0, adminLiveState.presenceWatermark - 30000), true)
+              Math.max(0, adminLiveState.presenceWatermark - 5000), true)
           : Promise.resolve(null),
         wantAdminDoc
           ? fsGetUpdatedAt("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess)
@@ -3299,10 +3408,15 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         cloudStatus.lastAdminPullAt = Date.now();
         noteAdminCloudResult();
         updateAdminCloudBanner();
-      } else if (fsQueryChanged.lastStatus === 401 ||
-          fsQueryChanged.lastStatus === 403) {
-        cloudStatus.lastError = "denied";
+      } else {
+        // Nothing read this tick (quota, connection or refusal):
+        // keep showing the saved panel, record why, and let the
+        // governor pace the silent retry — no error banner.
+        var st = fsQueryChanged.lastStatus;
+        cloudStatus.lastError = st === 429 ? "quota"
+          : (st === 401 || st === 403) ? "denied" : "network";
         noteAdminCloudResult();
+        updateAdminCloudBanner();
       }
       var db = load();
       var snapshotRaw = lsGet(DB_KEY);
@@ -3349,6 +3463,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         });
       }
       if (changed) {
+        adminLiveState.lastChangeAt = Date.now();
         // Admin overrides stay exact over student mirrors: a stale
         // mirror can never undo lock/block/profile/delete.
         var ovs = adminOverrides(db);
@@ -3400,9 +3515,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     cloudStatus.adminAuth = true;
     var doc = await fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess);
-    // A network failure proves nothing about access: keep the last
-    // known state instead of flashing a false "not connected" error.
-    if (!doc.offline) cloudStatus.ownDocReadable = !doc.denied;
+    // Only a refusal proves access is gone; quota/connection failures
+    // keep the last known state (saved panel keeps showing).
+    if (!doc.denied) cloudStatus.ownDocReadable = true;
+    else if (doc.status === 401 || doc.status === 403) {
+      cloudStatus.ownDocReadable = false;
+    }
     if (doc.updatedAt) adminSync.adminDocUpdatedAt = doc.updatedAt;
     var state = doc.data || {};
     var registry = clone(state.registry || {});
@@ -3453,38 +3571,58 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     mergeAnnouncements(db, state.announcements || []);
     adoptApkForce(db, state.apkForceUpdate);
     // Recover active announcements from the student-readable doc too
-    // (e.g. metadata published but the admin-state push was cut off).
-    var annDoc = await fsGet("reduogAdmin/files", sess);
+    // (e.g. metadata published but the admin-state push was cut
+    // off) — only when the admin state has none, to save the read.
+    var annDoc = (state.announcements || []).length
+      ? { data: null }
+      : await fsGet("reduogAdmin/files", sess);
     if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
       mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
         return Object.assign({}, a, { status: "active" });
       }));
     }
     if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
-    var registryIds = await fsList("reduogRegistry", sess);
-    var registryListStatus = fsList.lastStatus;
-    // Only a refusal (401/403) marks the list unreadable; a transient
-    // connection failure keeps the last known good state, so the
-    // panel never shows an error while the cloud is actually working.
-    cloudStatus.registryReadable = registryIds !== null ? true
-      : (registryListStatus === 401 || registryListStatus === 403)
-        ? false : cloudStatus.registryReadable === true;
-    if (registryIds) {
-      var regDocs = await mapBatch(registryIds, 10, function (id) {
-        return fsGet("reduogRegistry/" + encodeURIComponent(id), sess);
-      });
-      regDocs.forEach(function (rd) {
+    var registryDocs = await fsListDocs("reduogRegistry", sess);
+    var registryListStatus = fsListDocs.lastStatus;
+    // Only a refusal (401/403) marks the list unreadable; quota or a
+    // connection failure keeps the last known good state.
+    if (registryDocs) cloudStatus.registryReadable = true;
+    else if (registryListStatus === 401 || registryListStatus === 403) {
+      cloudStatus.registryReadable = false;
+    }
+    if (registryDocs) {
+      registryDocs.forEach(function (rd) {
         if (rd.data && rd.data.account) take(rd.data.account, rd.updatedAt);
       });
     }
-    var userIds = await fsList("users", sess);
-    cloudStatus.usersReadable = userIds !== null ? true
-      : (fsList.lastStatus === 401 || fsList.lastStatus === 403)
-        ? false : cloudStatus.usersReadable === true;
-    cloudStatus.lastError = (cloudStatus.registryReadable || cloudStatus.usersReadable)
-      ? "" : (registryListStatus === 401 || registryListStatus === 403 ||
-          fsList.lastStatus === 401 || fsList.lastStatus === 403)
-        ? "denied" : "network";
+    // The users/* walk (2+ reads per student) is only a backup for
+    // accounts with no registry mirror. When the registry reads
+    // fine it already carries every student, so walk users at most
+    // every 30 minutes — or at once when the registry failed.
+    var wantUsers = !registryDocs || registryDocs.length === 0 ||
+      Date.now() - (adminSync.lastUsersPullAt || 0) > 30 * 60 * 1000;
+    var userIds = null;
+    if (wantUsers) {
+      var userDocsList = await fsListDocs("users", sess);
+      if (userDocsList) {
+        adminSync.lastUsersPullAt = Date.now();
+        userIds = userDocsList.map(function (d) {
+          return decodeURIComponent(String(d.name || "").split("/").pop() || "");
+        }).filter(Boolean);
+      }
+      if (userDocsList) cloudStatus.usersReadable = true;
+      else if (fsListDocs.lastStatus === 401 || fsListDocs.lastStatus === 403) {
+        cloudStatus.usersReadable = false;
+      }
+    }
+    cloudStatus.lastError = (cloudStatus.registryReadable ||
+        cloudStatus.usersReadable || cloudStatus.ownDocReadable)
+      ? "" : (registryListStatus === 429 || fsListDocs.lastStatus === 429 ||
+          doc.status === 429)
+        ? "quota"
+        : (registryListStatus === 401 || registryListStatus === 403 ||
+            fsListDocs.lastStatus === 401 || fsListDocs.lastStatus === 403)
+          ? "denied" : "network";
     if (userIds) {
       var studentIds = userIds.filter(function (id) { return id !== sess.uid; });
       var userDocs = await mapBatch(studentIds, 10, async function (id) {
@@ -3517,7 +3655,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // as it is and do not let a later push overwrite the cloud
     // registry. (Judged by the actual results, not the last-known
     // banner state above, which survives transient failures.)
-    if (doc.denied && !registryIds && !userIds) {
+    if (doc.denied && !registryDocs && !userIds) {
       noteAdminCloudResult();
       updateAdminCloudBanner();
       return false;
@@ -3581,7 +3719,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       await ensureAdminSync(load(), false);
       if (!adminSync.pullOk) {
         clearTimeout(pushTimers.__admin);
-        pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); }, 10000);
+        pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); },
+          cloudRetryDelay(30000));
         return false;
       }
     }
@@ -3677,7 +3816,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Docs students may read: ONLY their own override and the public
     // library file list. The registry above stays in the admin-only
     // document and is never written to a student-readable path.
-    var annPublished = await publishAnnouncements(db, sess).catch(function () { return false; });
+    // Already published above (or unchanged by hash): publishing
+    // again here cost an extra read + write on every admin push.
+    var annPublished = overridesOk;
     if (annPublished) overridesOk = true;
     if (annPublished) {
       var changed = false;
@@ -3688,10 +3829,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     if (!ok || !overridesOk) {
       adminSync.retries = (adminSync.retries || 0) + 1;
-      if (adminSync.retries <= 6) {
+      if (adminSync.retries <= 12) {
         clearTimeout(pushTimers.__admin);
         pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); },
-          Math.min(8000 * adminSync.retries, 45000));
+          cloudRetryDelay(Math.min(15000 * adminSync.retries, 300000)));
       }
     } else adminSync.retries = 0;
     if (ok) adminSync.pushedHash = hash;
@@ -3732,7 +3873,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         registryReadable: cloudStatus.registryReadable,
         usersReadable: cloudStatus.usersReadable,
         ownDocReadable: cloudStatus.ownDocReadable,
-        liveReadable: cloudStatus.liveReadable,
+        liveReadable: cloudStatus.liveReadable, lastOkAt: cloudStatus.lastOkAt || 0,
         studentsFromCloud: cloudStatus.studentsFromCloud || 0 }));
     } catch (e) {}
   }
@@ -3751,6 +3892,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         cloudStatus.studentsFromCloud || 0, shared.studentsFromCloud || 0);
       cloudStatus.failSince = 0;
       cloudStatus.lastError = "";
+      if (shared.lastOkAt) {
+        cloudStatus.lastOkAt = Math.max(cloudStatus.lastOkAt || 0, shared.lastOkAt);
+      }
       return true;
     } catch (e) { return false; }
   }
@@ -3767,7 +3911,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   async function ensureAdminSync(db, force) {
     if (adminSync.pulling) return adminSync.pulling;
-    if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 15 * 1000) return null;
+    if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 45 * 1000) return null;
     adminSync.pulling = (async function () {
       try {
         var ok = await adminPull(db);
@@ -3786,7 +3930,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           clearTimeout(adminSync.retryTimer);
         } else if (currentSessionEmail() === ADMIN_EMAIL) {
           adminSync.retryDelay = Math.min(
-            adminSync.retryDelay ? adminSync.retryDelay * 2 : 10000, 60000);
+            adminSync.retryDelay ? adminSync.retryDelay * 2 : 30000, 600000);
           clearTimeout(adminSync.retryTimer);
           adminSync.retryTimer = setTimeout(function () {
             if (currentSessionEmail() === ADMIN_EMAIL &&
@@ -3794,7 +3938,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
               ensureAdminSync(load(), true).catch(function () {});
               checkAdminLive(true).catch(function () {});
             }
-          }, adminSync.retryDelay);
+          }, cloudRetryDelay(adminSync.retryDelay));
         }
         updateAdminCloudBanner();
         return ok;
@@ -3804,12 +3948,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return adminSync.pulling;
   }
 
-  // Admin-only notice while the cross-account cloud read is not live
-  // yet (Firestore rules not published, or the Firebase admin account
-  // exists with a different password). It disappears by itself once
-  // the admin can read every signed-up account from Firestore.
-  var adminBannerDismissed = false;
-  var adminBannerTimer = null;
+  // Admin live chip: one tiny pill, never a banner. The saved panel
+  // always shows; the chip only says whether the cloud is live right
+  // now, reconnecting by itself (quota/connection backoff), or
+  // offline. Tapping it probes again instantly.
   function updateAdminCloudBanner() {
     try {
       if (typeof document === "undefined" || !document.body) return;
@@ -3818,100 +3960,56 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var token = lsGet("study-app-token");
       var sess = token && db.sessions[token];
       var isAdmin = !!(sess && sess.email === ADMIN_EMAIL);
-      // A sibling window's fresh connection counts for this window
-      // too — same browser, same synced panel, no stale error.
-      if (isAdmin && !adminCloudConnected()) adoptSharedAdminCloudStatus();
-      // Connected = the admin cloud is working (any successful admin
-      // read). The warning exists only while nothing has connected
-      // for a sustained stretch — a slow first connection, a brief
-      // network drop or a refused list check while the saved
-      // students are showing never flashes an error — and it
-      // disappears by itself the moment any read succeeds.
-      var cloudOk = adminCloudConnected();
-      var unknown = cloudStatus.adminAuth === null &&
-        cloudStatus.registryReadable === null &&
-        cloudStatus.ownDocReadable === null;
-      if (!isAdmin || cloudOk || adminBannerDismissed || unknown) {
+      if (!isAdmin) {
         if (existing) existing.remove();
         return;
       }
-      if (!cloudStatus.failSince) cloudStatus.failSince = Date.now();
-      var failingFor = Date.now() - cloudStatus.failSince;
-      if (failingFor < 25000) {
+      if (!adminCloudConnected()) adoptSharedAdminCloudStatus();
+      var offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      // Live = a cloud read succeeded moments ago. One failed tick
+      // (paused for a few seconds of backoff) never flickers the
+      // chip; it only leaves Live if nothing succeeds for 45s.
+      var live = !offline && adminCloudConnected() &&
+        Date.now() - (cloudStatus.lastOkAt || 0) < 45000;
+      var label = offline ? "\u25CF Offline \u00B7 saved"
+        : live ? "\u25CF Live"
+        : cloudStatus.lastOkAt ? "\u25CF Reconnecting"
+        : "\u25CF Connecting";
+      if (!existing || existing.tagName !== "BUTTON") {
         if (existing) existing.remove();
-        if (!adminBannerTimer) {
-          adminBannerTimer = setTimeout(function () {
-            adminBannerTimer = null;
-            updateAdminCloudBanner();
-          }, 25000 - failingFor + 500);
-        }
-        return;
-      }
-      var text;
-      if (cloudStatus.adminAuth === false) {
-        text = "Admin cloud is not connected in this window yet, so this panel " +
-          "may show only accounts saved on this device. Tap Retry — if it stays, " +
-          "sign out and sign in as admin again. No student data has been deleted.";
-      } else if (cloudStatus.lastError === "network") {
-        text = "Could not reach admin cloud just now (connection), so this panel " +
-          "shows accounts saved on this device. Retrying automatically — or tap " +
-          "Retry. No data has been deleted.";
-      } else {
-        text = "This panel shows accounts saved on this device only. Cloud access " +
-          "for admin@gmail.com was refused in this window, so students from other " +
-          "phones are not shown here. Tap Retry — if it stays, sign out and sign " +
-          "in as admin again. No data has been deleted.";
-      }
-      if (!existing) {
-        existing = document.createElement("div");
+        existing = document.createElement("button");
         existing.id = "reduog-admin-cloud-banner";
+        existing.type = "button";
         existing.setAttribute("role", "status");
-        existing.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));" +
-          "z-index:70;background:#FFF3D6;color:#5C3D00;border:1px solid #E8A33D;border-radius:14px;" +
-          "padding:10px 12px;font-size:13px;font-weight:700;line-height:1.45;display:flex;gap:10px;align-items:flex-start;" +
-          "box-shadow:0 8px 24px rgba(0,0,0,.35)";
-        var span = document.createElement("span");
-        span.style.flex = "1";
-        var retry = document.createElement("button");
-        retry.type = "button";
-        retry.textContent = "Retry";
-        retry.style.cssText = "background:#0E5A41;color:#fff;border:0;border-radius:10px;" +
-          "padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer";
-        retry.onclick = function () {
-          retry.disabled = true;
-          retry.textContent = "Retrying…";
+        existing.title = "Cloud connection \u2014 tap to reconnect now";
+        existing.style.cssText = "position:fixed;right:12px;" +
+          "bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));" +
+          "z-index:70;border:0;border-radius:999px;padding:5px 11px;" +
+          "font-size:11px;font-weight:800;line-height:1.3;cursor:pointer;" +
+          "box-shadow:0 4px 14px rgba(0,0,0,.35);font-family:inherit";
+        existing.onclick = function () {
+          cloudProbeNow();
           adminSync.retryDelay = 0;
-          Promise.all([
-            ensureAdminSync(load(), true).catch(function () {}),
-            checkAdminLive(true).catch(function () {})
-          ]).then(function () {
-            retry.disabled = false;
-            retry.textContent = "Retry";
-            updateAdminCloudBanner();
-            refreshUi();
-          });
+          ensureAdminSync(load(), true).catch(function () {});
+          checkAdminLive(true).catch(function () {});
+          updateAdminCloudBanner();
         };
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = "Dismiss";
-        btn.style.cssText = "background:#E8A33D;color:#1C1503;border:0;border-radius:10px;" +
-          "padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer";
-        btn.onclick = function () { adminBannerDismissed = true; updateAdminCloudBanner(); };
-        existing.appendChild(span);
-        existing.appendChild(retry);
-        existing.appendChild(btn);
         document.body.appendChild(existing);
       }
-      existing.firstChild.textContent = text;
+      if (existing.textContent !== label) existing.textContent = label;
+      var bg = live ? "#0E5A41" : "#24352C";
+      existing.style.background = bg;
+      existing.style.color = live ? "#D9F5E7" : "#C9D8CE";
     } catch (e) {}
   }
-  // Another window connected: adopt its state and clear any warning
+  // Another window connected: adopt its state and flip the chip
   // here at once, without waiting for this window's next check.
   try {
     window.addEventListener("storage", function (ev) {
       try {
         if (ev.key === ADMIN_CLOUD_STATUS_KEY &&
             adoptSharedAdminCloudStatus()) {
+          cloudStatus.lastOkAt = Date.now();
           updateAdminCloudBanner();
         }
       } catch (e) {}
@@ -4001,7 +4099,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // session when there is one, otherwise a plain public read.
   async function pollApkForceState(force) {
     if (!isApkApp() || apkForcePolling) return;
-    if (!force && Date.now() - apkForcePollAt < 10000) return;
+    // The student live check already adopts this state; this poll
+    // is the signed-out APK backup, so a calm pace is enough.
+    if (!force && Date.now() - apkForcePollAt < 45000) return;
+    if (!force && cloudPaused()) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     apkForcePolling = true;
     apkForcePollAt = Date.now();
@@ -4017,6 +4118,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!doc || !doc.data) {
         try {
           var res = await timedFetch(fsUrl("reduogAdmin/files"), {});
+          noteFsStatus(res.status);
           if (res.ok) doc = parseFsDoc(await res.json().catch(function () { return {}; }));
         } catch (e) {}
       }
@@ -4282,6 +4384,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var db = load();
         var token = lsGet("study-app-token");
         var sess = token && db.sessions[token];
+        cloudProbeNow();
         if (sess && sess.email === ADMIN_EMAIL) {
           ensureAdminSync(db, false);
           checkAdminLive(true).catch(function () {});
@@ -4298,12 +4401,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
     });
     window.addEventListener("focus", function () {
+      cloudProbeNow();
       var email = currentSessionEmail();
       if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
       else if (email) checkStudentLive(email, true).catch(function () {});
     });
     window.addEventListener("pageshow", function (ev) {
       if (!ev.persisted) return;
+      cloudProbeNow();
       var email = currentSessionEmail();
       if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
       else if (email) checkStudentLive(email, true).catch(function () {});
@@ -4311,6 +4416,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // Internet returned: pull + merge newest, then push every queued
     // offline change automatically (website and APK alike).
     window.addEventListener("online", function () {
+      cloudProbeNow();
       var email = currentSessionEmail();
       if (email === ADMIN_EMAIL) {
         ensureAdminSync(load(), true);
@@ -4321,32 +4427,39 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         checkStudentLive(email, true).catch(function () {});
       }
     });
+    window.addEventListener("offline", function () {
+      updateAdminCloudBanner();
+    });
     // Safety net: while work is queued and we are online, retry sync
     // even if the online event was missed (common in WebViews/APK).
     setInterval(function () {
       try {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        if (cloudPaused()) return;
         var email = currentSessionEmail();
         if (email && email !== ADMIN_EMAIL) {
           if (metaFor(email).pendingSync) syncStudentNow(email, false);
           if (document.visibilityState !== "hidden") {
             presenceHeartbeat(email, true).catch(function () {});
-            // Full-sync safety net (the 2-second live check is the
-            // fast path): catches anything a missed live index or a
-            // skewed device clock could delay.
+            // Full-sync safety net (the live check is the fast
+            // path): catches anything a missed live index or a
+            // skewed device clock could delay, without re-reading
+            // every document every minute.
             var st = syncState[email] || {};
-            if (!st.lastSyncNowAt || Date.now() - st.lastSyncNowAt > 60000) {
+            if (!st.lastSyncNowAt || Date.now() - st.lastSyncNowAt > 300000) {
               syncStudentNow(email, true);
             }
           }
         } else if (email === ADMIN_EMAIL &&
             document.visibilityState !== "hidden" &&
-            Date.now() - (cloudStatus.lastAdminPullAt || 0) > 180000) {
+            Date.now() - (cloudStatus.lastAdminPullAt || 0) > 600000) {
           ensureAdminSync(load(), true);
         }
       } catch (e) {}
     }, 30000);
-    // Live sync every 2 seconds while open and visible: student
+    // Live sync driver (each check paces itself: seconds while
+    // things change, calmer when idle, paused with backoff on
+    // quota/connection failure): student
     // windows follow lock/unlock, AD, block/profile/reset and their
     // own progress from other browsers; the admin panel follows
     // every student's progress/profile/AD-seen and other-admin
@@ -4357,8 +4470,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         if (document.visibilityState === "hidden") return;
         var email = currentSessionEmail();
-        if (email === ADMIN_EMAIL) checkAdminLive(false).catch(function () {});
-        else if (email) checkStudentLive(email, false).catch(function () {});
+        if (email === ADMIN_EMAIL) {
+          updateAdminCloudBanner();
+          checkAdminLive(false).catch(function () {});
+        } else if (email) checkStudentLive(email, false).catch(function () {});
       } catch (e) {}
     }, 2000);
   } catch (e) {}
