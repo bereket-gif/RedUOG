@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-16.23" />
+<meta name="reduog-build" content="2026-12-17.1" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.live2201.js" />
+<link rel="preload" as="script" href="assets/core.ce795f7e.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-16.23";
+  var BUILD = "2026-12-17.1";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -625,6 +625,29 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 @media (prefers-reduced-motion:reduce){.buro-dots span,.buro-caret{animation:none}}</style>
 <style>/* Mock exam utilities (not in the original bundle CSS) */.items-end{align-items:flex-end}.max-h-72{max-height:18rem}.tabular-nums{font-variant-numeric:tabular-nums}.bg-black\/50{background-color:rgb(0 0 0/.5)}.bg-\[\#FFF8E8\]{background-color:#FFF8E8}.\!px-4{padding-left:1rem!important;padding-right:1rem!important}.\!px-5{padding-left:1.25rem!important;padding-right:1.25rem!important}.\!py-2\.5{padding-top:.625rem!important;padding-bottom:.625rem!important}.\!py-3{padding-top:.75rem!important;padding-bottom:.75rem!important}@media (min-width:640px){.sm\:items-center{align-items:center}}</style>
 <style>/* Admin announcement / presence utilities (not in the original bundle CSS) */.bg-white\/5{background-color:rgb(255 255 255/.05)}.max-h-96{max-height:24rem}.object-contain{object-fit:contain}.object-cover{object-fit:cover}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}@media(min-width:640px){.sm\:flex-row{flex-direction:row}}@media(min-width:1280px){.xl\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}</style>
+<style>/* Admin control centre (admin panel only) */
+.reduog-admin{background:radial-gradient(900px 480px at 85% -10%,rgba(232,163,61,.16),transparent 60%),radial-gradient(800px 500px at -10% 0%,rgba(14,90,65,.45),transparent 55%),#101613!important}
+.reduog-admin aside{background:linear-gradient(180deg,#0D1712,#0B100D)!important}
+.reduog-admin .adm-hero{background:linear-gradient(135deg,#0A4A34,#083F2D 55%,#062E21);border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.reduog-admin .adm-chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16);color:#E7F3EB;border-radius:999px;padding:6px 12px;font-weight:800;font-size:13px}
+.reduog-admin .adm-chip b{color:#E8A33D}
+.reduog-admin .adm-dot{width:8px;height:8px;border-radius:50%;background:#4ADE80;box-shadow:0 0 0 4px rgba(74,222,128,.18)}
+.reduog-admin .adm-card{background:linear-gradient(180deg,#1A2620,#141E18);border:1px solid rgba(255,255,255,.12);border-radius:24px;padding:20px;box-shadow:0 12px 30px rgba(0,0,0,.28)}
+.reduog-admin .adm-stat{background:linear-gradient(180deg,#1B2821,#151F19)!important;border-color:rgba(255,255,255,.12)!important;box-shadow:0 8px 22px rgba(0,0,0,.22)}
+.reduog-admin .adm-badge{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#E8A33D;color:#1C1503;font-size:12px;font-weight:900;margin-left:auto}
+.reduog-admin nav[aria-label="Admin"] .adm-badge{margin-left:4px;min-width:18px;height:18px;font-size:11px}
+.reduog-admin .adm-live{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:10px 12px;font-weight:800;font-size:13px;color:#C9D8CE}
+.reduog-admin input,.reduog-admin select,.reduog-admin textarea{background:#0E1511!important;border:1px solid rgba(255,255,255,.16)!important;border-radius:14px!important;color:#EDF4EF!important}
+.reduog-admin input:focus,.reduog-admin select:focus,.reduog-admin textarea:focus{outline:2px solid #E8A33D;outline-offset:1px}
+.reduog-admin button{transition:transform .12s ease,background .12s ease}
+.reduog-admin button:active{transform:scale(.98)}
+.adm-switch{position:relative;width:64px;height:36px;flex:none;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:#33413A;cursor:pointer;padding:0}
+.adm-switch::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;border-radius:50%;background:#EDF4EF;transition:left .18s ease}
+.adm-switch[aria-checked="true"]{background:#B45309;border-color:#E8A33D}
+.adm-switch[aria-checked="true"]::after{left:31px;background:#FFF7E6}
+.adm-switch:disabled{opacity:.55;cursor:wait}
+.adm-force-on{border-color:rgba(232,163,61,.65)!important;background:linear-gradient(180deg,#2A2113,#1D1A12)!important}
+</style>
 </head>
 <body>
 <div data-generated-space-root=""><div id="reduog-splash"></div></div>
@@ -1363,6 +1386,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         checkLocalAnnouncements(email).catch(function () {});
       }
       refreshUiSoon();
+      try { apkForceEvaluate(); } catch (e) {}
     } catch (e) {}
   }
   try {
@@ -1963,6 +1987,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     });
     target.files = target.files.filter(function (f) { return !target.fileDeleted[f.id]; });
     mergeAnnouncements(target, source.announcements || []);
+    var srcForce = normalizeApkForce(source.apkForceUpdate);
+    if (srcForce && (!normalizeApkForce(target.apkForceUpdate) ||
+        srcForce.updatedAt > target.apkForceUpdate.updatedAt)) {
+      target.apkForceUpdate = srcForce;
+    }
     target.nextFileId = Math.max(target.nextFileId || 1, source.nextFileId || 1);
     return target;
   }
@@ -2188,6 +2217,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       await applyOverride(db, a, ovDoc.data.override);
     }
     var filesDoc = await fsGet("reduogAdmin/files", sess);
+    if (filesDoc.data) adoptApkForce(db, filesDoc.data.apkForceUpdate);
     if (a && filesDoc.data) {
       var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
       if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
@@ -2510,6 +2540,28 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     });
     return out;
   }
+  // Force APK update (admin control): when ON, the offline APK is
+  // locked full-screen until it updates to the latest website
+  // version. The website is NEVER locked. State rides in the
+  // student-readable reduogAdmin/files doc (same live channel as
+  // lock/unlock + AD), newest updatedAt wins everywhere.
+  function normalizeApkForce(v) {
+    if (!v || typeof v.enabled !== "boolean") return null;
+    return { enabled: v.enabled,
+      requiredBuild: String(v.requiredBuild || ""),
+      updatedAt: Number(v.updatedAt || 0) };
+  }
+  function adoptApkForce(db, incoming) {
+    var next = normalizeApkForce(incoming);
+    if (!next) return false;
+    var cur = normalizeApkForce(db && db.apkForceUpdate);
+    if (!cur || next.updatedAt > cur.updatedAt) {
+      if (db) db.apkForceUpdate = next;
+      lsSet("reduog-apk-force-v1", JSON.stringify(next));
+      return true;
+    }
+    return false;
+  }
   function annFilesPayload(db) {
     var filesMeta = db.files.map(function (f) {
       return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
@@ -2517,7 +2569,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     });
     return { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {},
       nextFileId: db.nextFileId || 1, announcements: annActiveMeta(db),
-      unlockStates: unlockStatesPayload(db) };
+      unlockStates: unlockStatesPayload(db),
+      apkForceUpdate: normalizeApkForce(db.apkForceUpdate) };
   }
   async function publishAnnouncements(db, sess) {
     if (!sess) return false;
@@ -2527,6 +2580,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // (unlockAllAt) winning per student.
     try {
       var existing = await fsGet("reduogAdmin/files", sess);
+      var prevForce = normalizeApkForce(existing.data && existing.data.apkForceUpdate);
+      if (prevForce && (!payload.apkForceUpdate ||
+          prevForce.updatedAt > payload.apkForceUpdate.updatedAt)) {
+        payload.apkForceUpdate = prevForce;
+      }
       var prev = existing.data && existing.data.unlockStates;
       if (prev) Object.keys(prev).forEach(function (k) {
         var cur = payload.unlockStates[k];
@@ -2965,6 +3023,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }
       var annList = null;
       if (filesDoc.data) {
+        if (adoptApkForce(db, filesDoc.data.apkForceUpdate)) {
+          saveMerged(db, snapshotRaw);
+          db = load(); a = find(db, email) || a;
+        }
+        try { apkForceEvaluate(); } catch (e) {}
         var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
         if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
           a.unlockAll = lockEntry.unlockAll;
@@ -3233,6 +3296,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       registry[email] = keep;
     }
     mergeAnnouncements(db, state.announcements || []);
+    adoptApkForce(db, state.apkForceUpdate);
     // Recover active announcements from the student-readable doc too
     // (e.g. metadata published but the admin-state push was cut off).
     var annDoc = await fsGet("reduogAdmin/files", sess);
@@ -3241,6 +3305,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         return Object.assign({}, a, { status: "active" });
       }));
     }
+    if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
     var registryIds = await fsList("reduogRegistry", sess);
     var registryListStatus = fsList.lastStatus;
     // Only a refusal (401/403) marks the list unreadable; a transient
@@ -3305,6 +3370,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     db = load();
     var snapshotRaw = lsGet(DB_KEY);
     mergeAnnouncements(db, state.announcements || []);
+    adoptApkForce(db, state.apkForceUpdate);
+    if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
     if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
       mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
         return Object.assign({}, a, { status: "active" });
@@ -3384,12 +3451,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (Object.keys(registry).length === 0 &&
         Object.keys(adminOverrides(db)).length === 0 &&
         db.files.length === 0 && announcementsOf(db).length === 0 &&
+        !normalizeApkForce(db.apkForceUpdate) &&
         !Object.keys(db.fileDeleted || {}).length) return true;
     var filesMeta = db.files.map(function (f) {
       return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
         fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
     });
     var state = fitCloud({ registry: registry, overrides: adminOverrides(db),
+      apkForceUpdate: normalizeApkForce(db.apkForceUpdate),
       announcements: announcementsOf(db).slice(0, 100),
       filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 }, [
       function (c) { Object.keys(c.registry).forEach(function (e) {
@@ -3407,7 +3476,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         c.registry[e].sessions = []; c.registry[e].units = []; }); },
       function (c) { (c.announcements || []).forEach(function (a) { delete a.thumbDataUrl; }); }
     ]);
-    var hash = hashStr(JSON.stringify(state) + db.files.map(function (f) { return f.id; }).join(",") +
+    var hash = hashStr(JSON.stringify(state) + JSON.stringify(normalizeApkForce(db.apkForceUpdate)) + db.files.map(function (f) { return f.id; }).join(",") +
       announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
     // Student-readable lock state FIRST — before the big admin
     // state and library files: unlock/lock is the one thing the
@@ -3421,7 +3490,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // latest saved state and merges published states newest-first,
     // so an older push can never overwrite a newer Lock back /
     // Unlock all.
-    var overridesHash = hashStr(JSON.stringify(unlockStatesPayload(load())));
+    var overridesHash = hashStr(JSON.stringify(unlockStatesPayload(load())) +
+      JSON.stringify(normalizeApkForce(load().apkForceUpdate)));
     var overridesOk = true;
     if (keepalive || adminSync.overridesPushedHash !== overridesHash) {
       var publishResults = await Promise.all([
@@ -3692,6 +3762,158 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           updateAdminCloudBanner();
         }
       } catch (e) {}
+    });
+  } catch (e) {}
+
+  // ---- Force APK update lock (APK ONLY, never the website) ----
+  // Admin turns it ON in the control centre: every offline APK older
+  // than the latest website version is locked full-screen with an
+  // Update now button until it updates; then it unlocks by itself.
+  // Turning it OFF unlocks every APK live. The website (any browser)
+  // is never locked, and the admin account is never locked, so the
+  // admin can always get in and turn it off. State arrives live via
+  // reduogAdmin/files (2-second student check + same-browser
+  // broadcast) and is cached on-device, so a locked APK stays locked
+  // offline / signed out until it updates or the admin turns it off.
+  var apkForceLatest = "";        // latest website build seen
+  var apkForceLatestAt = 0;
+  var apkForceLockEl = null;
+  var apkForceAutoTried = false;
+  function isApkApp() {
+    try {
+      return !!((window.ReduogApp &&
+          typeof window.ReduogApp.checkForUpdates === "function") ||
+        location.hostname === "reduog.local");
+    } catch (e) { return false; }
+  }
+  function compareBuilds(a, b) {
+    var pa = String(a || "").split(/[.-]/), pb = String(b || "").split(/[.-]/);
+    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+      var x = i < pa.length ? parseInt(pa[i], 10) || 0 : 0;
+      var y = i < pb.length ? parseInt(pb[i], 10) || 0 : 0;
+      if (x !== y) return x - y;
+    }
+    return 0;
+  }
+  function apkForceState() {
+    var cached = normalizeApkForce(lsJSON("reduog-apk-force-v1", null));
+    var inDb = null;
+    try { inDb = normalizeApkForce(load().apkForceUpdate); } catch (e) {}
+    if (inDb && (!cached || inDb.updatedAt > cached.updatedAt)) {
+      lsSet("reduog-apk-force-v1", JSON.stringify(inDb));
+      return inDb;
+    }
+    return cached;
+  }
+  function fetchLatestBuild() {
+    if (Date.now() - apkForceLatestAt < 30000) return;
+    apkForceLatestAt = Date.now();
+    try {
+      realFetch("https://bereket-gif.github.io/RedUOG/index.html?t=" + Date.now(),
+        { cache: "no-store" })
+        .then(function (res) { return res.ok ? res.text() : ""; })
+        .then(function (text) {
+          var m = String(text || "").slice(0, 65536)
+            .match(/name="reduog-build" content="([^"]+)"/);
+          if (m && m[1]) { apkForceLatest = m[1]; apkForceEvaluate(); }
+        }).catch(function () {});
+    } catch (e) {}
+  }
+  function hideApkForceLock() {
+    apkForceAutoTried = false;
+    if (apkForceLockEl && apkForceLockEl.parentNode) {
+      apkForceLockEl.parentNode.removeChild(apkForceLockEl);
+    }
+    apkForceLockEl = null;
+  }
+  function showApkForceLock(current, target) {
+    if (typeof document === "undefined" || !document.body) return;
+    if (!apkForceLockEl) {
+      apkForceLockEl = document.createElement("div");
+      apkForceLockEl.id = "reduog-apk-force-lock";
+      apkForceLockEl.setAttribute("role", "alertdialog");
+      apkForceLockEl.setAttribute("aria-label", "Update required");
+      apkForceLockEl.style.cssText = "position:fixed;inset:0;z-index:2147483646;" +
+        "background:radial-gradient(700px 420px at 85% -10%,rgba(232,163,61,.22),transparent 60%)," +
+        "linear-gradient(180deg,#0A2E22,#07150F);color:#EDF4EF;display:flex;" +
+        "align-items:center;justify-content:center;padding:24px;" +
+        "font-family:Nunito,system-ui,sans-serif;text-align:center";
+      apkForceLockEl.innerHTML =
+        '<div style="max-width:420px;width:100%">' +
+        '<div aria-hidden="true" style="font-size:56px;line-height:1">🔒</div>' +
+        '<h1 style="margin:16px 0 0;font-size:28px;font-weight:900;line-height:1.15">Update required</h1>' +
+        '<p style="margin:12px 0 0;font-size:16px;font-weight:700;line-height:1.55;color:#CDE8D8">' +
+        'A new version of Remedial UOG 2019 is ready. Update the app to continue — ' +
+        'your account, progress and downloads stay safe.</p>' +
+        '<p id="reduog-apk-force-versions" style="margin:14px 0 0;font-size:14px;font-weight:800;color:#E8A33D"></p>' +
+        '<button type="button" id="reduog-apk-force-update" style="margin-top:22px;width:100%;' +
+        'min-height:56px;border:0;border-radius:18px;background:#E8A33D;color:#1C1503;' +
+        'font-size:18px;font-weight:900;cursor:pointer">⬆️ Update now</button>' +
+        '<p id="reduog-update-status" role="status" style="margin:14px 0 0;min-height:20px;' +
+        'font-size:14px;font-weight:700;color:#A7E8C5"></p>' +
+        '<p style="margin:8px 0 0;font-size:13px;font-weight:600;color:#8FA89A">' +
+        'Connect to the internet, then tap Update now. The app unlocks by itself after updating.</p>' +
+        '</div>';
+      document.body.appendChild(apkForceLockEl);
+      var btn = apkForceLockEl.querySelector("#reduog-apk-force-update");
+      btn.onclick = function () { runApkForceUpdate(); };
+    }
+    var v = apkForceLockEl.querySelector("#reduog-apk-force-versions");
+    if (v) v.textContent = "Your version " + current + "  →  New version " + target;
+    if (!apkForceAutoTried) {
+      apkForceAutoTried = true;
+      setTimeout(function () {
+        if (apkForceLockEl) runApkForceUpdate();
+      }, 900);
+    }
+  }
+  function runApkForceUpdate() {
+    var status = document.getElementById("reduog-update-status");
+    if (status) status.textContent = "Checking for updates…";
+    try {
+      var p = window.__reduogCheckForUpdates
+        ? window.__reduogCheckForUpdates() : null;
+      if (p && p.then) p.then(function (r) {
+        if (r && r.message && status &&
+            !/checking/i.test(status.textContent || "")) {
+          status.textContent = r.message;
+        }
+        setTimeout(apkForceEvaluate, 4000);
+      }).catch(function () {});
+    } catch (e) {}
+    // Native updater reloads the app itself when the new version
+    // lands; re-check the lock in case it finished without reload.
+    setTimeout(apkForceEvaluate, 8000);
+    setTimeout(apkForceEvaluate, 20000);
+  }
+  function apkForceEvaluate() {
+    try {
+      if (!isApkApp()) { hideApkForceLock(); return; }   // website: never
+      if (currentSessionEmail() === ADMIN_EMAIL) {       // admin: never
+        hideApkForceLock(); return;
+      }
+      var state = apkForceState();
+      if (!state || !state.enabled) { hideApkForceLock(); return; }
+      fetchLatestBuild();
+      var current = String(window.__reduogBuild || "");
+      var target = state.requiredBuild || "";
+      if (apkForceLatest && compareBuilds(apkForceLatest, target) > 0) {
+        target = apkForceLatest;
+      }
+      if (current && target && compareBuilds(current, target) < 0) {
+        showApkForceLock(current, target);
+      } else {
+        hideApkForceLock();  // up to date: armed, not locked
+      }
+    } catch (e) {}
+  }
+  try {
+    setTimeout(apkForceEvaluate, 600);
+    setInterval(apkForceEvaluate, 2000);
+    window.addEventListener("online", apkForceEvaluate);
+    window.addEventListener("focus", apkForceEvaluate);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) apkForceEvaluate();
     });
   } catch (e) {}
 
@@ -5332,8 +5554,23 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           return a.status === "active";
         }).length,
         cloud: clone(cloudStatus),
+        apkForceUpdate: normalizeApkForce(db.apkForceUpdate),
+        build: String(window.__reduogBuild || ""),
         recentActivity: recent.slice(0, 30)
       };
+    },
+    adminSetApkForceUpdate: async function (db, args) {
+      requireAdmin(db, args.token);
+      var prev = normalizeApkForce(db.apkForceUpdate);
+      db.apkForceUpdate = { enabled: !!args.enabled,
+        requiredBuild: String(window.__reduogBuild || (prev && prev.requiredBuild) || ""),
+        updatedAt: Math.max(Date.now(), ((prev && prev.updatedAt) || 0) + 1) };
+      lsSet("reduog-apk-force-v1", JSON.stringify(db.apkForceUpdate));
+      // Publish at once (student-readable doc first inside adminPush)
+      // so every APK locks/unlocks live, second-to-second.
+      scheduleAdminPush();
+      background(function () { return adminPush().catch(function () {}); });
+      return { ok: true, apkForceUpdate: clone(db.apkForceUpdate) };
     },
     aiTutor: async function (db, args) {
       var a = requireAccount(db, args.token);
@@ -5439,7 +5676,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.live2201.js",
+    core: "assets/core.ce795f7e.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
