@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.15" />
+<meta name="reduog-build" content="2026-12-17.16" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.d5df5d32.js" />
+<link rel="preload" as="script" href="assets/core.87a7229c.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.15";
+  var BUILD = "2026-12-17.16";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1652,7 +1652,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // instead of leaving this window marked "not connected".
     await ensureAdminSync(load(), true).catch(function () {});
     if (fb || adminCloudConnected()) scheduleAdminPush();
-    updateAdminCloudBanner();
+    // Presence + newest student changes right behind the prefetch.
+    checkAdminLive(true).catch(function () {});
     refreshUi();
   }
   var rawSetItem = null, rawRemoveItem = null;
@@ -3225,7 +3226,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // seconds, but an idle open app no longer spends the shared
     // quota that every other student needs to stay live.
     var pace = (Date.now() - unlockLiveState.lastChangeAt < 120000 ||
-      unlockLiveState.tick <= 15) ? 4000 : 10000;
+      unlockLiveState.tick <= 15) ? 4000 : 15000;
     unlockLiveState.nextAt = Date.now() + pace;
     try {
       if (!validStudentSession(email)) return;
@@ -3356,7 +3357,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // shared-quota spend of an all-day open panel.
     adminLiveState.nextAt = Date.now() +
       ((Date.now() - adminLiveState.lastChangeAt < 120000 ||
-        adminLiveState.tick <= 15) ? 4000 : 8000);
+        adminLiveState.tick <= 15) ? 4000 : 12000);
     adminLiveState.tick++;
     try {
       var sess = await fbSessionFor(ADMIN_EMAIL, true);
@@ -3372,8 +3373,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         return;
       }
       var nowMs = Date.now();
-      var wantPresence = force || nowMs - adminLiveState.lastPresenceAt > 15000;
-      var wantAdminDoc = force || nowMs - adminLiveState.lastAdminDocAt > 15000;
+      var wantPresence = force || nowMs - adminLiveState.lastPresenceAt > 30000;
+      var wantAdminDoc = force || nowMs - adminLiveState.lastAdminDocAt > 30000;
       if (wantPresence) adminLiveState.lastPresenceAt = nowMs;
       if (wantAdminDoc) adminLiveState.lastAdminDocAt = nowMs;
       // A 5-second overlap (not 30) catches late-arriving writes
@@ -3582,8 +3583,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }));
     }
     if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
-    var registryDocs = await fsListDocs("reduogRegistry", sess);
-    var registryListStatus = fsListDocs.lastStatus;
+    // Quota-safe: listing the whole registry costs one read per
+    // student, so do it at most every 5 minutes — the live
+    // changed-query already delivers everything newer in between.
+    // First pull after sign-in/load always lists (prefetch).
+    var registryDocs, registryListStatus;
+    if (adminSync.lastRegistryListAt &&
+        Date.now() - adminSync.lastRegistryListAt < 5 * 60 * 1000) {
+      registryDocs = [];
+      registryListStatus = 200;
+    } else {
+      registryDocs = await fsListDocs("reduogRegistry", sess);
+      registryListStatus = fsListDocs.lastStatus;
+      if (registryDocs && registryDocs.length) adminSync.lastRegistryListAt = Date.now();
+    }
     // Only a refusal (401/403) marks the list unreadable; quota or a
     // connection failure keeps the last known good state.
     if (registryDocs) cloudStatus.registryReadable = true;
@@ -3599,8 +3612,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // accounts with no registry mirror. When the registry reads
     // fine it already carries every student, so walk users at most
     // every 30 minutes — or at once when the registry failed.
-    var wantUsers = !registryDocs || registryDocs.length === 0 ||
-      Date.now() - (adminSync.lastUsersPullAt || 0) > 30 * 60 * 1000;
+    var wantUsers = !registryDocs ||
+      (registryDocs.length === 0 && !adminSync.lastRegistryListAt) ||
+      Date.now() - (adminSync.lastUsersPullAt || 0) > 12 * 60 * 60 * 1000;
     var userIds = null;
     if (wantUsers) {
       var userDocsList = await fsListDocs("users", sess);
@@ -3948,58 +3962,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     return adminSync.pulling;
   }
 
-  // Admin live chip: one tiny pill, never a banner. The saved panel
-  // always shows; the chip only says whether the cloud is live right
-  // now, reconnecting by itself (quota/connection backoff), or
-  // offline. Tapping it probes again instantly.
+  // No front cloud chip/banner/status in admin (owner order): sync
+  // is backend-only and silent. This only removes a leftover chip
+  // from an older build; callers keep working unchanged.
   function updateAdminCloudBanner() {
     try {
-      if (typeof document === "undefined" || !document.body) return;
       var existing = document.getElementById("reduog-admin-cloud-banner");
-      var db = load();
-      var token = lsGet("study-app-token");
-      var sess = token && db.sessions[token];
-      var isAdmin = !!(sess && sess.email === ADMIN_EMAIL);
-      if (!isAdmin) {
-        if (existing) existing.remove();
-        return;
-      }
-      if (!adminCloudConnected()) adoptSharedAdminCloudStatus();
-      var offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      // Live = a cloud read succeeded moments ago. One failed tick
-      // (paused for a few seconds of backoff) never flickers the
-      // chip; it only leaves Live if nothing succeeds for 45s.
-      var live = !offline && adminCloudConnected() &&
-        Date.now() - (cloudStatus.lastOkAt || 0) < 45000;
-      var label = offline ? "\u25CF Offline \u00B7 saved"
-        : live ? "\u25CF Live"
-        : cloudStatus.lastOkAt ? "\u25CF Reconnecting"
-        : "\u25CF Connecting";
-      if (!existing || existing.tagName !== "BUTTON") {
-        if (existing) existing.remove();
-        existing = document.createElement("button");
-        existing.id = "reduog-admin-cloud-banner";
-        existing.type = "button";
-        existing.setAttribute("role", "status");
-        existing.title = "Cloud connection \u2014 tap to reconnect now";
-        existing.style.cssText = "position:fixed;right:12px;" +
-          "bottom:calc(84px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));" +
-          "z-index:70;border:0;border-radius:999px;padding:5px 11px;" +
-          "font-size:11px;font-weight:800;line-height:1.3;cursor:pointer;" +
-          "box-shadow:0 4px 14px rgba(0,0,0,.35);font-family:inherit";
-        existing.onclick = function () {
-          cloudProbeNow();
-          adminSync.retryDelay = 0;
-          ensureAdminSync(load(), true).catch(function () {});
-          checkAdminLive(true).catch(function () {});
-          updateAdminCloudBanner();
-        };
-        document.body.appendChild(existing);
-      }
-      if (existing.textContent !== label) existing.textContent = label;
-      var bg = live ? "#0E5A41" : "#24352C";
-      existing.style.background = bg;
-      existing.style.color = live ? "#D9F5E7" : "#C9D8CE";
+      if (existing) existing.remove();
     } catch (e) {}
   }
   // Another window connected: adopt its state and flip the chip
@@ -4010,7 +3979,6 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         if (ev.key === ADMIN_CLOUD_STATUS_KEY &&
             adoptSharedAdminCloudStatus()) {
           cloudStatus.lastOkAt = Date.now();
-          updateAdminCloudBanner();
         }
       } catch (e) {}
     });
@@ -4476,6 +4444,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         } else if (email) checkStudentLive(email, false).catch(function () {});
       } catch (e) {}
     }, 2000);
+    // First load with a cached admin session: backend prefetch of
+    // the registry starts immediately, before the panel opens, so
+    // it opens with data. Silent retry handles quota/connection.
+    if (currentSessionEmail() === ADMIN_EMAIL) {
+      ensureAdminSync(load(), false).catch(function () {});
+      checkAdminLive(true).catch(function () {});
+    }
   } catch (e) {}
 
 
@@ -5468,7 +5443,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         // pull run in the background — the panel opens at once with
         // this device's data and refreshes in place when cloud lands.
         var adminToken = startSession(db, admin);
-        backgroundIdle(function () { return adminCloudAfterLogin(args.password); });
+        // Backend sync starts NOW, at first sign-in, before the panel
+        // opens — never idle-delayed. The panel itself opens at once
+        // with the cached registry and refreshes in place as the
+        // prefetch lands; failures retry silently in the background.
+        adminCloudAfterLogin(args.password).catch(function () {});
         return { token: adminToken, account: accountOut(admin) };
       }
       var a = find(db, email);
@@ -6034,8 +6013,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var preSess = body.args && body.args.token && preDb.sessions[body.args.token];
         if (preSess) {
           var syncEmail = preSess.email;
-          backgroundIdle(function () {
-            if (syncEmail === ADMIN_EMAIL) return ensureAdminSync(load(), false);
+          if (syncEmail === ADMIN_EMAIL) {
+            // Admin: backend sync at once (throttled inside), never
+            // idle-delayed — the panel opens with cached data and
+            // refreshes in place when the prefetch lands.
+            background(function () { return ensureAdminSync(load(), false); });
+          } else backgroundIdle(function () {
             // Launch/reopen: silent background pull + push of any
             // queued offline work. No sync UI, ever. The live
             // unlock/lock check runs too, unthrottled by full sync.
@@ -6078,7 +6061,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.d5df5d32.js",
+    core: "assets/core.87a7229c.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
