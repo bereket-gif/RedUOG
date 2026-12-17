@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.10" />
+<meta name="reduog-build" content="2026-12-17.11" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.67e65a1d.js" />
+<link rel="preload" as="script" href="assets/core.443955e5.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.10";
+  var BUILD = "2026-12-17.11";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -3799,8 +3799,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // offline / signed out until it updates or the admin turns it off.
   var apkForceLatest = "";        // latest website build seen
   var apkForceLatestAt = 0;
+  var apkForceLatestChecked = false;
   var apkForceLockEl = null;
   var apkForceAutoTried = false;
+  var apkForceNativeOkEpoch = 0;
+  var apkForcePollAt = 0;
+  var apkForcePolling = false;
   function isApkApp() {
     try {
       return !!((window.ReduogApp &&
@@ -3827,6 +3831,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     return cached;
   }
+  // Each admin ON tap is a new epoch (its updatedAt). An APK stays
+  // locked for that epoch until it has run Update now / updated
+  // AFTER the tap — including APKs already on the latest version,
+  // which previously never locked at all (current == required), so
+  // the switch looked broken. Clearing is remembered per epoch, so
+  // the next OFF -> ON locks every APK again.
+  function apkForceEpochValue(key) {
+    var v = lsJSON(key, null);
+    return v && Number(v.epoch) ? Number(v.epoch) : 0;
+  }
+  function apkForceSetEpoch(key, epoch) {
+    if (epoch) lsSet(key, JSON.stringify({ epoch: epoch, at: Date.now() }));
+    else { try { localStorage.removeItem(key); } catch (e) {} }
+  }
   function fetchLatestBuild() {
     if (Date.now() - apkForceLatestAt < 30000) return;
     apkForceLatestAt = Date.now();
@@ -3837,9 +3855,49 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         .then(function (text) {
           var m = String(text || "").slice(0, 65536)
             .match(/name="reduog-build" content="([^"]+)"/);
-          if (m && m[1]) { apkForceLatest = m[1]; apkForceEvaluate(); }
+          if (m && m[1]) {
+            apkForceLatest = m[1];
+            apkForceLatestChecked = true;
+            apkForceEvaluate();
+          }
         }).catch(function () {});
     } catch (e) {}
+  }
+  // The lock state must reach the APK even signed out or without a
+  // student Firebase session (the 2-second student live check needs
+  // both, so a signed-out APK never received ON/OFF at all). Poll
+  // the same student-readable doc directly: with the signed-in
+  // session when there is one, otherwise a plain public read.
+  async function pollApkForceState(force) {
+    if (!isApkApp() || apkForcePolling) return;
+    if (!force && Date.now() - apkForcePollAt < 10000) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    apkForcePolling = true;
+    apkForcePollAt = Date.now();
+    try {
+      var email = currentSessionEmail();
+      var sess = null;
+      try {
+        if (email === ADMIN_EMAIL) sess = await fbSessionFor(ADMIN_EMAIL, true);
+        else if (email) sess = await fbSessionFor(email, false);
+      } catch (e) {}
+      var doc = null;
+      if (sess) doc = await fsGet("reduogAdmin/files", sess);
+      if (!doc || !doc.data) {
+        try {
+          var res = await timedFetch(fsUrl("reduogAdmin/files"), {});
+          if (res.ok) doc = parseFsDoc(await res.json().catch(function () { return {}; }));
+        } catch (e) {}
+      }
+      if (doc && doc.data && doc.data.apkForceUpdate) {
+        var db = load();
+        if (adoptApkForce(db, doc.data.apkForceUpdate)) save(db);
+      }
+    } catch (e) {
+    } finally {
+      apkForcePolling = false;
+      apkForceEvaluate();
+    }
   }
   function hideApkForceLock() {
     apkForceAutoTried = false;
@@ -3848,7 +3906,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     apkForceLockEl = null;
   }
-  function showApkForceLock(current, target) {
+  function showApkForceLock(current, target, behind) {
     if (typeof document === "undefined" || !document.body) return;
     if (!apkForceLockEl) {
       apkForceLockEl = document.createElement("div");
@@ -3881,8 +3939,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       btn.onclick = function () { runApkForceUpdate(); };
     }
     var v = apkForceLockEl.querySelector("#reduog-apk-force-versions");
-    if (v) v.textContent = "Your version " + current + "  →  New version " + target;
-    if (!apkForceAutoTried) {
+    if (v) v.textContent = "Your version " + (current || "—") +
+      "  →  New version " + (target || "latest");
+    // Behind the latest version: start updating by itself. Already
+    // on the latest version: stay locked until Update now is tapped
+    // and the check confirms it — that tap is what clears the lock.
+    if (behind && !apkForceAutoTried) {
       apkForceAutoTried = true;
       setTimeout(function () {
         if (apkForceLockEl) runApkForceUpdate();
@@ -3890,52 +3952,105 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
   }
   function runApkForceUpdate() {
+    var state = apkForceState();
+    if (state && state.enabled) {
+      apkForceSetEpoch("reduog-apk-force-pending-v1", state.updatedAt);
+    }
+    apkForceLatestAt = 0;
+    fetchLatestBuild();
     var status = document.getElementById("reduog-update-status");
     if (status) status.textContent = "Checking for updates…";
     try {
       var p = window.__reduogCheckForUpdates
         ? window.__reduogCheckForUpdates() : null;
       if (p && p.then) p.then(function (r) {
+        if (r && (r.status === "current" ||
+            /already have the latest/i.test(r.message || ""))) {
+          var st = apkForceState();
+          if (st) apkForceNativeOkEpoch = st.updatedAt;
+        }
         if (r && r.message && status &&
             !/checking/i.test(status.textContent || "")) {
           status.textContent = r.message;
         }
+        setTimeout(apkForceEvaluate, 1500);
         setTimeout(apkForceEvaluate, 4000);
       }).catch(function () {});
     } catch (e) {}
     // Native updater reloads the app itself when the new version
-    // lands; re-check the lock in case it finished without reload.
+    // lands; the pending epoch survives the reload and clears the
+    // lock once the new version is running. Re-check in case it
+    // finished without a reload.
     setTimeout(apkForceEvaluate, 8000);
     setTimeout(apkForceEvaluate, 20000);
   }
+  // Native updater status ("already have the latest" / "Updated
+  // to …") also proves the update check ran for the pending epoch.
+  try {
+    var prevUpdateStatus = window.__reduogUpdateStatus;
+    window.__reduogUpdateStatus = function (msg) {
+      try {
+        if (/already have the latest|updated to/i.test(String(msg || ""))) {
+          var pending = apkForceEpochValue("reduog-apk-force-pending-v1");
+          if (pending) {
+            apkForceNativeOkEpoch = pending;
+            setTimeout(apkForceEvaluate, 600);
+          }
+        }
+      } catch (e) {}
+      if (prevUpdateStatus) prevUpdateStatus(msg);
+    };
+  } catch (e) {}
   function apkForceEvaluate() {
     try {
       if (!isApkApp()) { hideApkForceLock(); return; }   // website: never
+      pollApkForceState(false);
       if (currentSessionEmail() === ADMIN_EMAIL) {       // admin: never
         hideApkForceLock(); return;
       }
       var state = apkForceState();
-      if (!state || !state.enabled) { hideApkForceLock(); return; }
+      if (!state || !state.enabled) {
+        apkForceSetEpoch("reduog-apk-force-pending-v1", 0);
+        hideApkForceLock(); return;
+      }
+      var epoch = state.updatedAt || 0;
+      if (epoch && apkForceEpochValue("reduog-apk-force-cleared-v1") >= epoch) {
+        hideApkForceLock(); return;  // already updated for this ON tap
+      }
       fetchLatestBuild();
       var current = String(window.__reduogBuild || "");
       var target = state.requiredBuild || "";
       if (apkForceLatest && compareBuilds(apkForceLatest, target) > 0) {
         target = apkForceLatest;
       }
-      if (current && target && compareBuilds(current, target) < 0) {
-        showApkForceLock(current, target);
-      } else {
-        hideApkForceLock();  // up to date: armed, not locked
+      var upToDate = !!(current && target && compareBuilds(current, target) >= 0);
+      // Update ran after the ON tap and this APK is on the latest
+      // version (confirmed online): clear this epoch and unlock.
+      if (upToDate && epoch &&
+          apkForceEpochValue("reduog-apk-force-pending-v1") === epoch &&
+          (apkForceLatestChecked || apkForceNativeOkEpoch === epoch)) {
+        apkForceSetEpoch("reduog-apk-force-cleared-v1", epoch);
+        apkForceSetEpoch("reduog-apk-force-pending-v1", 0);
+        hideApkForceLock();
+        return;
       }
+      showApkForceLock(current, target, !upToDate);
     } catch (e) {}
   }
   try {
     setTimeout(apkForceEvaluate, 600);
     setInterval(apkForceEvaluate, 2000);
-    window.addEventListener("online", apkForceEvaluate);
+    window.addEventListener("online", function () {
+      pollApkForceState(true);
+      apkForceEvaluate();
+    });
     window.addEventListener("focus", apkForceEvaluate);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) apkForceEvaluate();
+    });
+    // Same-browser admin toggle (another window) lands at once.
+    window.addEventListener("storage", function (ev) {
+      if (ev.key === "reduog-apk-force-v1") apkForceEvaluate();
     });
   } catch (e) {}
 
@@ -5588,11 +5703,24 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         requiredBuild: String(window.__reduogBuild || (prev && prev.requiredBuild) || ""),
         updatedAt: Math.max(Date.now(), ((prev && prev.updatedAt) || 0) + 1) };
       lsSet("reduog-apk-force-v1", JSON.stringify(db.apkForceUpdate));
-      // Publish at once (student-readable doc first inside adminPush)
-      // so every APK locks/unlocks live, second-to-second.
+      // Publish the lock state DIRECTLY to the student-readable doc
+      // first and await it: the full admin push pulls the whole
+      // registry before publishing, so a slow/failed pull used to
+      // leave the switch saved only on this device while the panel
+      // already said ON — APKs never locked. The result is honest:
+      // published=false means the cloud was not reached yet and the
+      // background push below keeps retrying.
+      var published = false;
+      try {
+        var sess = await fbSessionFor(ADMIN_EMAIL, true);
+        if (sess) published = await publishAnnouncements(db, sess);
+      } catch (e) {}
       scheduleAdminPush();
-      background(function () { return adminPush().catch(function () {}); });
-      return { ok: true, apkForceUpdate: clone(db.apkForceUpdate) };
+      if (!published) {
+        background(function () { return adminPush().catch(function () {}); });
+      }
+      return { ok: true, published: published,
+        apkForceUpdate: clone(db.apkForceUpdate) };
     },
     aiTutor: async function (db, args) {
       var a = requireAccount(db, args.token);
@@ -5698,7 +5826,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.67e65a1d.js",
+    core: "assets/core.443955e5.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
