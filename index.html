@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.12" />
+<meta name="reduog-build" content="2026-12-17.14" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -95,7 +95,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.3a735f14.js" />
+<link rel="preload" as="script" href="assets/core.d5df5d32.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.12";
+  var BUILD = "2026-12-17.14";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -658,6 +658,25 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 .adm-switch[aria-checked="true"]::after{left:31px;background:#FFF7E6}
 .adm-switch:disabled{opacity:.55;cursor:wait}
 .adm-force-on{border-color:rgba(232,163,61,.65)!important;background:linear-gradient(180deg,#2A2113,#1D1A12)!important}
+.reduog-admin .adm-branch-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:18px}
+@media(min-width:640px){.reduog-admin .adm-branch-grid{grid-template-columns:1fr 1fr}}
+.reduog-admin .adm-branch-btn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:linear-gradient(180deg,#1B2821,#141E18);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:16px;color:#EDF4EF;box-shadow:0 8px 22px rgba(0,0,0,.22);min-height:76px;cursor:pointer;font-family:inherit}
+.reduog-admin .adm-branch-btn:hover{border-color:rgba(232,163,61,.55)}
+.reduog-admin .adm-branch-icon{flex:none;width:52px;height:52px;display:flex;align-items:center;justify-content:center;font-size:26px;background:rgba(232,163,61,.16);border:1px solid rgba(232,163,61,.35);border-radius:16px}
+.reduog-admin .adm-branch-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.reduog-admin .adm-branch-title{font-size:18px;font-weight:900;line-height:1.2}
+.reduog-admin .adm-branch-sub{font-size:14px;font-weight:700;color:#A3B8AB;line-height:1.35;overflow-wrap:anywhere}
+.reduog-admin .adm-branch-arrow{flex:none;font-size:28px;font-weight:900;color:#E8A33D}
+.reduog-admin .adm-branch-danger{border-color:rgba(248,113,113,.45)}
+.reduog-admin .adm-branch-danger .adm-branch-icon{background:rgba(185,28,28,.22);border-color:rgba(248,113,113,.5)}
+.reduog-admin .adm-back{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);color:#EDF4EF;border-radius:16px;padding:10px 16px;font-weight:900;min-height:48px;margin-bottom:16px;cursor:pointer;font-family:inherit;font-size:16px}
+.reduog-admin .adm-branch-head{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.reduog-admin .adm-branch-head-icon{flex:none;width:56px;height:56px;display:flex;align-items:center;justify-content:center;font-size:28px;background:#E8A33D;border-radius:18px}
+.reduog-admin .adm-note{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:14px;margin-top:10px}
+.reduog-admin .adm-note-body{white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600;line-height:1.55;color:#DCE8DF}
+.reduog-admin .adm-msg{border-radius:16px;padding:10px 14px;margin-top:8px;max-width:92%}
+.reduog-admin .adm-msg-user{background:rgba(232,163,61,.16);border:1px solid rgba(232,163,61,.35);margin-left:auto}
+.reduog-admin .adm-msg-buro{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
 </style>
 </head>
 <body>
@@ -1097,6 +1116,35 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 (function () {
   var DB_KEY = "reduog-db-v1";
   var ADMIN_EMAIL = "admin@gmail.com";
+  // Permanent auto-unlock for this one Gmail only: every subject and
+  // unit in the account's own stream is unlocked on sign-up and on
+  // every existing-account sign-in/reopen/sync. It never adds the
+  // other stream, and no stale lock state can turn it back off.
+  var AUTO_UNLOCK_EMAIL = "kefyalewworeta01@gmail.com";
+  var AUTO_UNLOCK_AT = 4102444800000; // 2100-01-01: permanent stamp
+  function isAutoUnlockEmail(email) {
+    return String(email || "").trim().toLowerCase() === AUTO_UNLOCK_EMAIL;
+  }
+  function applyAutoUnlock(a) {
+    if (a && isAutoUnlockEmail(a.email)) {
+      a.unlockAll = true;
+      a.unlockAllAt = Math.max(a.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
+    return a;
+  }
+  function effectiveUnlockAll(a) {
+    return !!a && (isAutoUnlockEmail(a.email) || !!a.unlockAll);
+  }
+  function normalizeAutoUnlockDb(db) {
+    if (!db) return db;
+    (db.accounts || []).forEach(applyAutoUnlock);
+    var ov = db.adminOverrides && db.adminOverrides[AUTO_UNLOCK_EMAIL];
+    if (ov) {
+      ov.unlockAll = true;
+      ov.unlockAllAt = Math.max(ov.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
+    return db;
+  }
   var ADMIN_SALT = "rUOG2019-admin-salt-v1";
   var ADMIN_HASH = "343413e16ee8afa776a5b9b057237ad21344155677bfbdf01333a6a87c4cd084";
   var BLOCKED = "Your account has been blocked. Please contact the Remedial UOG 2019 team.";
@@ -1108,7 +1156,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     try {
       var raw = localStorage.getItem(DB_KEY);
       var db = JSON.parse(raw || "null");
-      if (db && db.accounts) { lastDbRaw = raw; return db; }
+      if (db && db.accounts) { lastDbRaw = raw; return normalizeAutoUnlockDb(db); }
     } catch (e) {}
     return { accounts: [], sessions: {}, files: [], nextFileId: 1, announcements: [] };
   }
@@ -1137,6 +1185,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         } catch (e) {}
       }
       pruneSessionTombstones(db);
+      normalizeAutoUnlockDb(db);
       var raw = JSON.stringify(db);
       if (raw === currentRaw) { lastDbRaw = raw; return; }
       localStorage.setItem(DB_KEY, raw);
@@ -1195,7 +1244,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   function effectiveStream(a) {
     return confirmedStream(a) || validStream(a && a.profile && a.profile.stream) || "natural";
   }
-  function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll,
+  function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: effectiveUnlockAll(a),
     stream: effectiveStream(a), streamConfirmed: true }; }
   function log(a, type, detail, subject, correct, durationSecs) {
     a.activity.unshift({ type: type, detail: detail || "", subject: subject || "", correct: correct == null ? null : !!correct, durationSecs: durationSecs == null ? null : durationSecs, createdAt: now() });
@@ -1213,7 +1262,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     };
   }
   function newAccount(email, provider, role) {
-    return { email: email, provider: provider, role: role || "student", blocked: false, unlockAll: false, unlockAllAt: 0, createdAt: now(),
+    return { email: email, provider: provider, role: role || "student", blocked: false,
+      unlockAll: isAutoUnlockEmail(email), unlockAllAt: isAutoUnlockEmail(email) ? AUTO_UNLOCK_AT : 0, createdAt: now(),
       salt: "", hash: "", kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
       syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0,
       lastSeenAt: 0, onlineUntil: 0, announcementSeen: {} };
@@ -1268,17 +1318,70 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (a.profile) { a.profile.name = a.kyc.fullName; a.profile.stream = a.kyc.stream; }
     a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
   }
+  // Admin read-only views of a student's saved notes / Buro chats.
+  // Capped, plain-text copies only — admin can view, never edit, and
+  // these never travel back into the student's own notes/chats docs.
+  function adminNotesOut(notes) {
+    return (Array.isArray(notes) ? notes : []).slice(0, 100).map(function (n) {
+      if (!n || typeof n !== "object") return null;
+      return { id: n.id, title: String(n.title || ""), body: String(n.body || n.text || ""),
+        subject: n.subject || "", folder: n.folder || "", pinned: !!n.pinned,
+        color: n.color || "", createdAt: n.createdAt || "", updatedAt: n.updatedAt || "" };
+    }).filter(Boolean);
+  }
+  function adminChatsOut(chats) {
+    return (Array.isArray(chats) ? chats : []).slice(0, 30).map(function (ch) {
+      if (!ch || typeof ch !== "object") return null;
+      return { id: ch.id, title: String(ch.title || ""), subject: ch.subject || "",
+        unitTitle: ch.unitTitle || "", createdAt: ch.createdAt || "", updatedAt: ch.updatedAt || "",
+        messages: (Array.isArray(ch.messages) ? ch.messages : []).slice(-100).map(function (m) {
+          return { role: m && m.role === "user" ? "user" : "assistant",
+            content: String((m && m.content) || "") };
+        }) };
+    }).filter(Boolean);
+  }
+  function mergeSnapExtras(email, snap) {
+    if (!snap) return;
+    var hasMock = snap.mockHistory && snap.mockHistory.length;
+    var hasNotes = snap.notes && snap.notes.length;
+    var hasChats = snap.chats && snap.chats.length;
+    if (!hasMock && !hasNotes && !hasChats) return;
+    var extras = readExtras(email), changed = false;
+    if (hasMock) {
+      var mh = unionBy(extras.mockHistory, snap.mockHistory, function (x) {
+        return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+      }, 50);
+      if (JSON.stringify(mh) !== JSON.stringify(extras.mockHistory)) {
+        extras.mockHistory = mh; changed = true;
+      }
+    }
+    if (hasNotes) {
+      var mn = mergeById(extras.notes, snap.notes, null, 200);
+      if (JSON.stringify(mn) !== JSON.stringify(extras.notes)) {
+        extras.notes = mn; changed = true;
+      }
+    }
+    if (hasChats) {
+      var mc = mergeById(extras.chats, snap.chats, null, 60);
+      if (JSON.stringify(mc) !== JSON.stringify(extras.chats)) {
+        extras.chats = mc; changed = true;
+      }
+    }
+    if (changed) writeExtras(email, extras);
+  }
   function userOut(a) {
     ensureProfile(a);
     var mh = lsJSON("reduog-mock-history-v1:" + a.email, []);
-    return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: !!a.unlockAll, createdAt: a.createdAt,
+    return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: effectiveUnlockAll(a), createdAt: a.createdAt,
       stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a),
       kyc: a.kyc, profile: a.profile, attempts: a.attempts.slice(0, 500), units: a.units,
       sessions: a.sessions, activity: a.activity.slice(0, 100),
       lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
       syncUpdatedAt: a.syncUpdatedAt || 0,
       announcementSeen: clone(a.announcementSeen || {}),
-      mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [] };
+      mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [],
+      notes: adminNotesOut(lsJSON("study-notes-" + a.email, [])),
+      chats: adminChatsOut(lsJSON("reduog-buro-chats-v1:" + a.email, [])) };
   }
 
 
@@ -1394,7 +1497,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var email = currentSessionEmail();
       if (email && email !== ADMIN_EMAIL) {
         var a = find(load(), email);
-        if (a) { try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {} }
+        if (a) { try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {} }
         checkLocalAnnouncements(email).catch(function () {});
       }
       refreshUiSoon();
@@ -1819,8 +1922,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 
   // ---- account snapshot / merge ----
   function accountSnapshot(a) {
+    applyAutoUnlock(a);
     return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked,
-      unlockAll: !!a.unlockAll, unlockAllAt: a.unlockAllAt || 0,
+      unlockAll: effectiveUnlockAll(a), unlockAllAt: a.unlockAllAt || 0,
       createdAt: a.createdAt, kyc: clone(a.kyc), profile: clone(a.profile),
       attempts: clone(a.attempts || []), sessions: clone(a.sessions || []),
       units: clone(a.units || []), activity: clone(a.activity || []), studyResume: clone(a.studyResume || null),
@@ -1897,6 +2001,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     local.onlineUntil = Math.max(local.onlineUntil || 0, snap.onlineUntil || 0);
     local.syncUpdatedAt = Math.max(local.syncUpdatedAt || 0, snap.syncUpdatedAt || 0, cloudUpdatedAt || 0);
     local.passwordUpdatedAt = Math.max(local.passwordUpdatedAt || 0, snap.passwordUpdatedAt || 0);
+    applyAutoUnlock(local);
     ensureProfile(local);
     return local;
   }
@@ -2005,6 +2110,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       target.apkForceUpdate = srcForce;
     }
     target.nextFileId = Math.max(target.nextFileId || 1, source.nextFileId || 1);
+    normalizeAutoUnlockDb(target);
     return target;
   }
   function saveMerged(db, snapshotRaw) {
@@ -2208,11 +2314,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       snap.attempts = (snap.attempts || []).slice(0, 500);
       snap.activity = (snap.activity || []).slice(0, 100);
       snap.mockHistory = (docs.mock.history || []).slice(0, 50);
+      snap.notes = adminNotesOut(docs.notes && docs.notes.notes);
+      snap.chats = adminChatsOut(docs.chats && docs.chats.chats);
       var fitted = fitCloud({ account: snap }, [
+        function (c) { c.account.notes = (c.account.notes || []).slice(0, 30);
+          c.account.chats = (c.account.chats || []).slice(0, 10); },
+        function (c) { c.account.notes = (c.account.notes || []).slice(0, 10);
+          c.account.chats = []; },
         function (c) { c.account.attempts = c.account.attempts.slice(0, 150);
           c.account.activity = c.account.activity.slice(0, 40); },
         function (c) { c.account.attempts = c.account.attempts.slice(0, 40);
-          c.account.activity = c.account.activity.slice(0, 15); c.account.mockHistory = []; }
+          c.account.activity = c.account.activity.slice(0, 15); c.account.mockHistory = [];
+          c.account.notes = []; c.account.chats = []; }
       ]);
       var hash = hashStr(JSON.stringify(fitted));
       var meta = metaFor(email);
@@ -2246,6 +2359,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         a.unlockAll = lockEntry.unlockAll;
         a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
       }
+      applyAutoUnlock(a);
     }
     if (filesDoc.data && filesDoc.data.filesMeta && filesDoc.data.filesMeta.length) {
       if (filesDoc.data.fileDeleted) {
@@ -2273,6 +2387,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       a.unlockAll = ov.unlockAll;
       a.unlockAllAt = Math.max(a.unlockAllAt || 0, ov.unlockAllAt || 0);
     }
+    applyAutoUnlock(a);
     if (ov.resetAt && ov.resetAt > (a.passwordUpdatedAt || 0)) {
       await setPassword(a, "123456");
       a.passwordUpdatedAt = ov.resetAt;
@@ -2406,6 +2521,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // override still wins over that older copy everywhere.
     Object.assign(cur, patch,
       { updatedAt: Math.max(Date.now(), (cur.updatedAt || 0) + 1) });
+    if (isAutoUnlockEmail(email)) {
+      cur.unlockAll = true;
+      cur.unlockAllAt = Math.max(cur.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
     all[email] = cur;
     return cur;
   }
@@ -2480,7 +2599,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     var snap = accountSnapshot(a);
     snap.attempts = (snap.attempts || []).slice(0, 500);
     snap.activity = (snap.activity || []).slice(0, 100);
-    snap.mockHistory = readExtras(a.email).mockHistory;
+    var ex = readExtras(a.email);
+    snap.mockHistory = ex.mockHistory;
+    snap.notes = adminNotesOut(ex.notes);
+    snap.chats = adminChatsOut(ex.chats);
     return snap;
   }
   async function mergeAdminFiles(db, filesMeta, sess, prefix) {
@@ -2557,9 +2679,15 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (a.role === "admin" || !(a.unlockAllAt > 0)) return;
       var k = unlockKey(a.email);
       if (!out[k] || (a.unlockAllAt || 0) > (out[k].unlockAllAt || 0)) {
-        out[k] = { unlockAll: !!a.unlockAll, unlockAllAt: a.unlockAllAt || 0 };
+        out[k] = { unlockAll: effectiveUnlockAll(a), unlockAllAt: a.unlockAllAt || 0 };
       }
     });
+    // Always publish this Gmail as unlocked (hashed key, own stream
+    // only in the UI), even before an admin device has pulled the
+    // account or if an older device published a lock for it.
+    var autoKey = unlockKey(AUTO_UNLOCK_EMAIL);
+    out[autoKey] = { unlockAll: true,
+      unlockAllAt: Math.max((out[autoKey] && out[autoKey].unlockAllAt) || 0, AUTO_UNLOCK_AT) };
     return out;
   }
   // Force APK update (admin control): when ON, the offline APK is
@@ -2610,6 +2738,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var prev = existing.data && existing.data.unlockStates;
       if (prev) Object.keys(prev).forEach(function (k) {
         var cur = payload.unlockStates[k];
+        if (k === unlockKey(AUTO_UNLOCK_EMAIL)) {
+          payload.unlockStates[k] = { unlockAll: true,
+            unlockAllAt: Math.max((cur && cur.unlockAllAt) || 0,
+              prev[k].unlockAllAt || 0, AUTO_UNLOCK_AT) };
+          return;
+        }
         if (!cur || (prev[k].unlockAllAt || 0) > (cur.unlockAllAt || 0)) {
           payload.unlockStates[k] = prev[k];
         }
@@ -3055,6 +3189,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           a.unlockAll = lockEntry.unlockAll;
           a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
         }
+        applyAutoUnlock(a);
         annList = Array.isArray(filesDoc.data.announcements)
           ? filesDoc.data.announcements : [];
         var filesHash = hashStr(JSON.stringify(filesDoc.data.filesMeta || []) +
@@ -3075,7 +3210,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (before !== after) {
         a.syncUpdatedAt = Date.now();
         saveMerged(db, snapshotRaw);
-        try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
+        try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
         refreshUi();
         scheduleStudentPush(email);
       }
@@ -3187,16 +3322,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
           var a = find(db, email);
           if (!a) { a = newAccount(email, snap.provider || "firebase"); db.accounts.push(a); }
           mergeAccount(a, snap, snap.syncUpdatedAt || doc.updatedAt || 0);
-          if (snap.mockHistory && snap.mockHistory.length) {
-            var extras = readExtras(email);
-            var mergedHistory = unionBy(extras.mockHistory, snap.mockHistory, function (x) {
-              return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
-            }, 50);
-            if (JSON.stringify(mergedHistory) !== JSON.stringify(extras.mockHistory)) {
-              extras.mockHistory = mergedHistory;
-              writeExtras(email, extras);
-            }
-          }
+          mergeSnapExtras(email, snap);
           changed = true;
         });
       }
@@ -3296,6 +3422,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var newer = (updatedAt || 0) > (prev.syncUpdatedAt || 0) ||
         (snap.syncUpdatedAt || 0) > (prev.syncUpdatedAt || 0);
       var keep = newer ? snap : prev, other = newer ? prev : snap;
+      keep.notes = mergeById(keep.notes, other.notes, null, 100);
+      keep.chats = mergeById(keep.chats, other.chats, null, 30);
       keep.mockHistory = unionBy(keep.mockHistory, other.mockHistory, function (x) {
         return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
       }, 50);
@@ -3314,6 +3442,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if ((other.unlockAllAt || 0) > (keep.unlockAllAt || 0)) {
         keep.unlockAll = !!other.unlockAll;
         keep.unlockAllAt = other.unlockAllAt || 0;
+      }
+      if (isAutoUnlockEmail(email)) {
+        keep.unlockAll = true;
+        keep.unlockAllAt = Math.max(keep.unlockAllAt || 0,
+          other.unlockAllAt || 0, AUTO_UNLOCK_AT);
       }
       registry[email] = keep;
     }
@@ -3405,16 +3538,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var a = find(db, email);
       if (!a) { a = newAccount(email, snap.provider || "firebase"); db.accounts.push(a); }
       mergeAccount(a, snap, snap.syncUpdatedAt || 0);
-      if (snap.mockHistory && snap.mockHistory.length) {
-        var extras = readExtras(email);
-        var mergedHistory = unionBy(extras.mockHistory, snap.mockHistory, function (x) {
-          return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
-        }, 50);
-        if (JSON.stringify(mergedHistory) !== JSON.stringify(extras.mockHistory)) {
-          extras.mockHistory = mergedHistory;
-          writeExtras(email, extras);
-        }
-      }
+      mergeSnapExtras(email, snap);
     });
     var localOverrides = adminOverrides(db);
     Object.keys(overrides).forEach(function (email) {
@@ -3484,6 +3608,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       announcements: announcementsOf(db).slice(0, 100),
       filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 }, [
       function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].notes = (c.registry[e].notes || []).slice(0, 30);
+        c.registry[e].chats = (c.registry[e].chats || []).slice(0, 10); }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].notes = (c.registry[e].notes || []).slice(0, 10);
+        c.registry[e].chats = []; }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
         c.registry[e].attempts = c.registry[e].attempts.slice(0, 150);
         c.registry[e].activity = c.registry[e].activity.slice(0, 40); }); },
       function (c) { Object.keys(c.registry).forEach(function (e) {
@@ -3495,6 +3625,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         c.registry[e].activity = c.registry[e].activity.slice(0, 5); }); },
       function (c) { Object.keys(c.registry).forEach(function (e) {
         c.registry[e].attempts = []; c.registry[e].activity = [];
+        c.registry[e].notes = []; c.registry[e].chats = [];
         c.registry[e].sessions = []; c.registry[e].units = []; }); },
       function (c) { (c.announcements || []).forEach(function (a) { delete a.thumbDataUrl; }); }
     ]);
@@ -5194,7 +5325,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       var a = newAccount(email, "local"); db.accounts.push(a);
       await setPassword(a, args.password);
       a.passwordUpdatedAt = Date.now();
-      saveRegistration(a, args); log(a, "signed_up", email);
+      saveRegistration(a, args); applyAutoUnlock(a); log(a, "signed_up", email);
       var token = startSession(db, a);
       // Enter immediately. Firebase account creation, cloud merge and
       // the Firestore push (users/{uid} + reduogRegistry mirror, so the
@@ -5239,7 +5370,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         if (!a) { a = newAccount(email, "firebase"); db.accounts.push(a); }
         await setPassword(a, args.password);
         a.passwordUpdatedAt = Date.now();
-        ensureProfile(a);
+        ensureProfile(a); applyAutoUnlock(a);
         if (a.blocked) throw new Error(BLOCKED);
         log(a, "signed_in", email);
         var tokenIn = startSession(db, a);
@@ -5253,6 +5384,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // enter immediately (Library, own stream from sign-up/profile,
       // works offline). Firebase merge, silent stream repair and the
       // queued push run in the background and refresh in place.
+      applyAutoUnlock(a);
       log(a, "signed_in", email);
       var tokenLocal = startSession(db, a);
       backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, true); });
@@ -5286,6 +5418,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // Enter at once with the sign-up/profile stream; the background
       // sync below silently repairs an old/missing stream from
       // Firebase and refreshes the Library in place.
+      applyAutoUnlock(a);
       log(a, "signed_in", email);
       var tokenFb = startSession(db, a);
       backgroundIdle(async function () {
@@ -5353,8 +5486,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // Reopen/refresh returns instantly with the sign-up/profile
       // stream (offline included); the fetch wrapper's background sync
       // silently repairs an old/missing stream and refreshes in place.
-      try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
-      return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
+      try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
+      return { blocked: false, unlockAll: effectiveUnlockAll(a), account: accountOut(a), kyc: a.kyc, profile: a.profile,
         stream: effectiveStream(a), streamConfirmed: true,
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     },
@@ -5572,18 +5705,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       requireAdmin(db, args.token);
       var a = find(db, args.email);
       if (!a) throw new Error("Account not found.");
-      a.unlockAll = !!args.unlockAll;
+      a.unlockAll = isAutoUnlockEmail(a.email) ? true : !!args.unlockAll;
       // Strictly newer than every lock stamp already known — even if
       // this device's clock is behind a previous tap's stamp. The
       // latest tap is therefore always the one state everywhere:
       // either locked or unlocked, never rejected as stale, never
       // flipped back by an older copy.
       var prevOv = adminOverrides(db)[a.email] || {};
-      a.unlockAllAt = Math.max(Date.now(), (a.unlockAllAt || 0) + 1,
-        (prevOv.unlockAllAt || 0) + 1);
-      a.syncUpdatedAt = Math.max(Date.now(), a.unlockAllAt);
+      a.unlockAllAt = isAutoUnlockEmail(a.email)
+        ? Math.max(a.unlockAllAt || 0, prevOv.unlockAllAt || 0, AUTO_UNLOCK_AT)
+        : Math.max(Date.now(), (a.unlockAllAt || 0) + 1,
+            (prevOv.unlockAllAt || 0) + 1);
+      a.syncUpdatedAt = isAutoUnlockEmail(a.email) ? Date.now()
+        : Math.max(Date.now(), a.unlockAllAt);
       recordOverride(db, a.email, { unlockAll: a.unlockAll, unlockAllAt: a.unlockAllAt });
-      log(a, a.unlockAll ? "unlock_all_by_admin" : "lock_all_by_admin", a.email);
+      log(a, isAutoUnlockEmail(a.email) ? "unlock_all_auto_permanent"
+        : a.unlockAll ? "unlock_all_by_admin" : "lock_all_by_admin", a.email);
       scheduleAdminPush();
       // Land this exact lock/unlock on the student's phone now, not
       // after the whole admin-state push. setTimeout runs after the
@@ -5591,8 +5728,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // override is the new state, exactly as tapped.
       var ovEmail = a.email;
       setTimeout(function () { publishOverrideNow(ovEmail).catch(function () {}); }, 0);
-      return { ok: true, unlockAll: a.unlockAll,
-        stream: confirmedStream(a) };
+      return { ok: true, unlockAll: effectiveUnlockAll(a),
+        autoUnlock: isAutoUnlockEmail(a.email), stream: confirmedStream(a) };
     },
     adminResetPassword: async function (db, args) {
       requireAdmin(db, args.token);
@@ -5758,10 +5895,10 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       try { a = requireAccount(load(), token); }
       catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
       ensureProfile(a);
-      try { window.__reduogUnlockAll = !!a.unlockAll; } catch (e) {}
+      try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
       // First paint is already the Library with the student's own
       // subjects; background sync repairs an old/missing stream.
-      return { blocked: false, unlockAll: !!a.unlockAll, account: accountOut(a), kyc: a.kyc, profile: a.profile,
+      return { blocked: false, unlockAll: effectiveUnlockAll(a), account: accountOut(a), kyc: a.kyc, profile: a.profile,
         stream: effectiveStream(a), streamConfirmed: true,
         attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
     };
@@ -5826,7 +5963,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.3a735f14.js",
+    core: "assets/core.d5df5d32.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
