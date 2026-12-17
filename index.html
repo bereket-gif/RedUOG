@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-17.17" />
+<meta name="reduog-build" content="2026-12-17.18" />
 <script>/* Per-window session: the admin panel and a student account can be
    open in the SAME browser at the same time. Each window/tab keeps its
    own sign-in token, Firebase session, navigation and admin-panel
@@ -239,7 +239,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-17.17";
+  var BUILD = "2026-12-17.18";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -5060,8 +5060,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
 
     // Full prior context: the whole recent conversation, in order.
     var history = [];
-    allMsgs.slice(-30).forEach(function (m) {
-      var item = { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, m.role === "assistant" ? 1600 : 3000) };
+    allMsgs.slice(-16).forEach(function (m) {
+      var item = { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, m.role === "assistant" ? 1000 : 2000) };
       var lastItem = history[history.length - 1];
       if (!item.content || (lastItem && lastItem.role === item.role && lastItem.content === item.content)) return;
       // A past "trouble connecting" note is not teaching content.
@@ -5280,8 +5280,45 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     }
     async function accept(text) {
       var out = finish(text);
+      cacheStore(out);
       await typeOut(out);
       return out;
+    }
+    // ---- Answer cache (this device only) ---------------------------
+    // A repeated standalone study question is answered instantly from
+    // the device cache, spending no provider quota at all. Only
+    // self-contained explanations are cached — never greetings, chat,
+    // practice questions, answers to questions, or follow-ups that
+    // depend on the conversation. A shared/public cache is NOT used:
+    // anyone could poison it with wrong answers for every student.
+    var cacheable = !greeting && !chatty && !identityQ && !askQuestion
+      && !answerLetter && !explainMore && !continueCmd && !nextTopic && !stuck
+      && lastMsg.trim().length >= 14
+      && !/\b(my|mine|i am|i'm|me)\b|ስሜ|እኔ/i.test(lastMsg);
+    var cacheKey = cacheable
+      ? (String(args.subject || "") + "|" + (inAmharic ? "am" : "en") + "|"
+        + lastMsg.toLowerCase().replace(/[^a-z0-9ሀ-፿ ]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, 220)
+      : "";
+    function cacheRead() {
+      try {
+        var all = JSON.parse(localStorage.getItem("reduog-buro-cache-v1") || "{}");
+        var hit = cacheKey && all[cacheKey];
+        if (hit && hit.text && Date.now() - hit.t < 30 * 86400000) return String(hit.text);
+      } catch (e) {}
+      return "";
+    }
+    function cacheStore(out) {
+      if (!cacheKey || !out || out.length < 120 || violates(out)) return;
+      try {
+        var all = JSON.parse(localStorage.getItem("reduog-buro-cache-v1") || "{}");
+        all[cacheKey] = { t: Date.now(), text: String(out).slice(0, 6000) };
+        var keys = Object.keys(all);
+        if (keys.length > 160) {
+          keys.sort(function (a, b) { return all[a].t - all[b].t; });
+          keys.slice(0, keys.length - 160).forEach(function (k) { delete all[k]; });
+        }
+        localStorage.setItem("reduog-buro-cache-v1", JSON.stringify(all));
+      } catch (e) {}
     }
     // Show streamed text, but stop a reply early if it is clearly a
     // refusal, a leaked key, or a repeat of earlier teaching — the
@@ -5399,7 +5436,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       armStall(12000);
       try {
         var res, text = "";
-        if (route === 2) {
+        if (route.kind === "get") {
           var flat = "You are Buro, a warm friendly study friend and tutor. Talk like a real close friend: greet back warmly, encourage, use contractions and simple everyday words, a little light humour now and then, never formal or robotic."
             + (firstName ? " The student's first name is spelled exactly \"" + firstName + "\"; copy that spelling exactly, never transliterate it, and use it occasionally and naturally." : "")
             + (inAmharic ? " Answer in simple, natural, spoken Amharic: short sentences, common everyday words, correct spelling, warm and friendly; keep exam terms in English in brackets. "
@@ -5412,22 +5449,22 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             + "?model=openai-fast&seed=" + Math.floor(Math.random() * 1000000000),
             { signal: signal });
           if (res.ok) text = await readStreamedText(res, onToken, armStall);
+          else {
+            var gWait = parseInt(res.headers.get("retry-after") || "", 10) || 0;
+            return { text: "", wait: gWait, status: res.status };
+          }
           if (/^\s*\{/.test(text)) text = "";
         } else {
-          res = await realFetch(route === 0
-              ? "https://text.pollinations.ai/openai"
-              : route === 3
-                ? "https://api.llm7.io/v1/chat/completions"
-                : route === 4
-                  ? "https://api.kilo.ai/api/gateway/chat/completions"
-                : "https://gen.pollinations.ai/v1/chat/completions", {
+          res = await realFetch(route.url, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              model: route === 3 ? "default" : route === 4 ? "kilo-auto/free" : "openai-fast",
+              model: route.model,
               messages: msgs,
               temperature: temperature,
-              seed: Math.floor(Math.random() * 1000000000),
+              // Pollinations rejects a seed in streaming mode (400,
+              // verified live) — send it only to the other providers.
+              seed: route.bucket === "polli" ? undefined : Math.floor(Math.random() * 1000000000),
               stream: allowStream !== false
             }),
             signal: signal
@@ -5440,11 +5477,14 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             }
             var errData = await res.json().catch(function () { return {}; });
             var wait = parseInt(res.headers.get("retry-after") || "", 10);
+            if (!wait && errData && errData.error) {
+              wait = parseInt(errData.error.retry_after || errData.retry_after || "", 10) || 0;
+            }
             if (!wait) {
-              var wm = JSON.stringify(errData).match(/retry after (\d+)\s*s|wait (\d+) seconds/i);
+              var wm = JSON.stringify(errData).match(/retry (?:after|in) (\d+)\s*s|wait (\d+) seconds/i);
               wait = wm ? parseInt(wm[1] || wm[2], 10) : 0;
             }
-            return { text: "", wait: wait > 0 && wait <= 35 ? wait : 0 };
+            return { text: "", wait: wait, status: res.status };
           }
           var ctype = (res.headers.get("content-type") || "").toLowerCase();
           if (ctype.indexOf("text/event-stream") >= 0) {
@@ -5464,73 +5504,125 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             }
           }
         }
-        return { text: String(text || "").trim(), wait: 0 };
+        return { text: String(text || "").trim(), wait: 0, status: 200 };
       } catch (e) {
-        return { text: "", wait: 0 };
+        return { text: "", wait: 0, status: 0 };
       } finally {
         if (stallTimer) clearTimeout(stallTimer);
         if (outerSignal && ctrl) outerSignal.removeEventListener("abort", onOuterAbort);
       }
     }
-    async function hedgedPair(r1, r2, msgs, temperature) {
-      return await new Promise(function (resolve) {
-        var winner = 0, started2 = false, finished = 0, settled = false;
-        var ctrl1 = typeof AbortController !== "undefined" ? new AbortController() : null;
-        var ctrl2 = typeof AbortController !== "undefined" ? new AbortController() : null;
-        var hedgeTimer = null;
-        function settle(result) {
-          if (settled) return;
-          settled = true;
-          if (hedgeTimer) clearTimeout(hedgeTimer);
-          resolve({ result: result, consumed: started2 ? 2 : 1 });
-        }
-        function claim(which) {
-          if (!winner) {
-            winner = which;
-            var loser = which === 1 ? ctrl2 : ctrl1;
-            if (loser) { try { loser.abort(); } catch (e) {} }
-          }
-          return winner === which;
-        }
-        function onToken(which) {
-          return function (partial) { if (claim(which)) tokenGate(partial); };
-        }
-        function onDone(which, result) {
-          finished++;
-          if (settled) return;
-          if (winner === which) { settle(result); return; }
-          if (!winner && result.text) { claim(which); settle(result); return; }
-          if (!winner) {
-            if (which === 1 && !started2) { start2(); return; }
-            if (finished >= (started2 ? 2 : 1)) settle(result);
-          }
-        }
-        function start2() {
-          if (started2 || settled) return;
-          started2 = true;
-          if (hedgeTimer) clearTimeout(hedgeTimer);
-          callRoute(r2, msgs, temperature, onToken(2), ctrl2 ? ctrl2.signal : null)
-            .then(function (r) { onDone(2, r); });
-        }
-        hedgeTimer = setTimeout(function () { if (!winner) start2(); }, 3500);
-        callRoute(r1, msgs, temperature, onToken(1), ctrl1 ? ctrl1.signal : null)
-          .then(function (r) { onDone(1, r); });
+    // ---- Provider rotation for ~500 replies/day per student -------
+    // Independent free no-key routes, each with its own quota bucket.
+    // Verified live 2026-12-17: Pollinations allows 1 reply / 45s per
+    // network (402 FREE_LIMIT); Kilo's free models answer anonymously
+    // (openrouter/free and GLM write good Amharic; kilo-auto and Solar
+    // are weaker in Amharic, so they rank lower there); LLM7 has a
+    // per-network token allowance; gen.pollinations answers only
+    // occasionally without a key. No private key is in this code.
+    // Requests rotate across buckets so no single quota drains first,
+    // a 402/429/401 cools that bucket down (persisted on the device)
+    // and the next bucket answers at once, and nothing is hedged in
+    // parallel — hedging burned two quotas for one reply. Cached
+    // repeats cost no quota. Together (Pollinations ~100/day at its
+    // spacing + Kilo free routes + LLM7 allowance + cache) this is
+    // built to reach about 500 replies a day for one student; the
+    // exact total still depends on each provider's free limits.
+    var ROUTES = {
+      kiloAuto: { id: "kiloAuto", bucket: "kilo", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "kilo-auto/free" },
+      kiloOr:   { id: "kiloOr", bucket: "kiloOr", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "openrouter/free" },
+      kiloGlm:  { id: "kiloGlm", bucket: "kiloGlm", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "z-ai/glm-5.3:free" },
+      kiloSolar:{ id: "kiloSolar", bucket: "kiloSolar", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "upstage/solar-mini-4-5-free" },
+      polli:    { id: "polli", bucket: "polli", url: "https://text.pollinations.ai/openai", model: "openai-fast" },
+      polliGet: { id: "polliGet", bucket: "polli", kind: "get" },
+      llm7:     { id: "llm7", bucket: "llm7", url: "https://api.llm7.io/v1/chat/completions", model: "default" },
+      genNano:  { id: "genNano", bucket: "gen", url: "https://gen.pollinations.ai/v1/chat/completions", model: "openai/gpt-5.4-nano" }
+    };
+    function coolMap() {
+      try { return JSON.parse(localStorage.getItem("reduog-buro-cool-v1") || "{}"); }
+      catch (e) { return {}; }
+    }
+    function setCool(bucket, seconds) {
+      if (!bucket || !(seconds > 0)) return;
+      try {
+        var all = coolMap();
+        all[bucket] = Math.max(all[bucket] || 0, Date.now() + Math.min(seconds, 86400) * 1000);
+        localStorage.setItem("reduog-buro-cool-v1", JSON.stringify(all));
+      } catch (e) {}
+    }
+    function coolLeft(bucket) {
+      return Math.max(0, ((coolMap()[bucket] || 0) - Date.now()) / 1000);
+    }
+    function buildPlan() {
+      // Best-Amharic routes first for Amharic; English rotates the
+      // strong general routes. The starting point rotates per message
+      // so quotas drain evenly instead of one provider taking all.
+      var order = inAmharic
+        ? ["polli", "kiloOr", "kiloGlm", "llm7", "kiloAuto", "genNano", "polliGet"]
+        : ["kiloAuto", "polli", "kiloOr", "kiloGlm", "llm7", "kiloSolar", "genNano", "polliGet", "kiloAuto"];
+      var rot = 0;
+      try {
+        rot = parseInt(localStorage.getItem("reduog-buro-rot-v1") || "0", 10) || 0;
+        localStorage.setItem("reduog-buro-rot-v1", String(rot + 1));
+      } catch (e) {}
+      var head = order.slice(0, 4), tail = order.slice(4);
+      var shift = head.length ? rot % head.length : 0;
+      var rotated = head.slice(shift).concat(head.slice(0, shift), tail);
+      var seen = {}, plan = [];
+      rotated.forEach(function (id) {
+        var r = ROUTES[id];
+        if (!r || coolLeft(r.bucket) > 2) return;
+        // One try per bucket first; a second kiloAuto at the end is a
+        // fresh free-model draw, so it may repeat.
+        if (seen[r.bucket] && id !== "kiloAuto") return;
+        seen[r.bucket] = 1;
+        plan.push(r);
       });
+      return plan;
+    }
+    function noteResult(route, result) {
+      var st = result.status || 0;
+      if (result.text) {
+        // Respect each provider's spacing so the next message rotates
+        // to another bucket instead of hitting its limit.
+        if (route.bucket === "polli") setCool("polli", 46);
+        else if (route.bucket.indexOf("kilo") === 0) setCool(route.bucket, 3);
+        return;
+      }
+      if (st === 402) setCool(route.bucket, result.wait || 46);
+      else if (st === 429) setCool(route.bucket, result.wait || 90);
+      else if (st === 401 || st === 403) setCool(route.bucket, 6 * 3600);
+      else if (st >= 500) setCool(route.bucket, 30);
     }
 
-    var plan = [4, 0, 3, 4, 1, 0];
+    // Instant cache hit for a repeated standalone question — but
+    // never repeat an answer already given in this conversation.
+    var cached = cacheRead();
+    if (cached && !prevReplies.some(function (p) {
+          return similarityToPrevious(cached, [p]).score > 0.5;
+        }) && !violates(cached)) {
+      return await accept(cached);
+    }
+    var plan = buildPlan();
     var best = null, bestScore = Infinity;
-    var deadline = Date.now() + 120000;
+    var deadline = Date.now() + 150000;
+    if (!plan.length) {
+      // Every bucket is cooling: wait for the earliest one (spacing
+      // is short) instead of failing the student.
+      var waits = Object.keys(ROUTES).map(function (k) { return coolLeft(ROUTES[k].bucket); })
+        .filter(function (w) { return w > 0; });
+      var soonest = waits.length ? Math.min.apply(null, waits) : 0;
+      if (soonest > 0 && soonest <= 50) {
+        await new Promise(function (r) { setTimeout(r, soonest * 1000 + 300); });
+        plan = buildPlan();
+      }
+    }
     for (var attempt = 0; attempt < plan.length && Date.now() < deadline;) {
       emitPartial("", true);
       lastSimCheck = 0;
-      var result, consumed = 1;
-      if (attempt === 0 && plan.length > 1) {
-        var hedged = await hedgedPair(plan[0], plan[1], messages, explainMore ? 0.85 : 0.7);
-        result = hedged.result; consumed = hedged.consumed;
-      } else {
-        result = await callRoute(plan[attempt], messages, explainMore ? 0.85 : 0.7, tokenGate, null);
-      }
+      var consumed = 1;
+      var result = await callRoute(plan[attempt], messages, explainMore ? 0.85 : 0.7, tokenGate, null);
+      noteResult(plan[attempt], result);
       var text = result.text;
       var isLast = attempt + consumed >= plan.length;
       if (text && !violates(text)) {
