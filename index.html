@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-18.19" />
+<meta name="reduog-build" content="2026-12-18.20" />
 <style>html{background:#f7f8f5}</style>
 <script>/* Slow-connection line, armed from the very first bytes: if the
    app has not rendered within 3 seconds of opening, show one small
@@ -137,7 +137,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.8da288aa.js" />
+<link rel="preload" as="script" href="assets/core.d0851c2c.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -281,7 +281,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-18.19";
+  var BUILD = "2026-12-18.20";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -5308,7 +5308,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     // returns the whole reply at once, it is typed out fast instead.
     // The screen anchors the answer top once, then never auto-scrolls
     // while Buro types, so the student reads from the top.
-    var onPartial = (typeof window !== "undefined" && window.__buroOnPartial) || null;
+    // Read fresh on every emit: if the student leaves the chat and
+    // comes back while Buro is still answering, the typing stream
+    // reattaches to the reopened chat instead of the closed one.
+    function onPartialNow() {
+      return (typeof window !== "undefined" && window.__buroOnPartial) || null;
+    }
     var emittedLen = 0, emitTimer = null, pendingPartial = null, lastEmitAt = 0;
     var lastSimCheck = 0;
     function cleanPartial(t) {
@@ -5319,6 +5324,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       return x;
     }
     function emitPartial(t, force) {
+      var onPartial = onPartialNow();
       if (!onPartial) return;
       var x = cleanPartial(t);
       pendingPartial = x;
@@ -5341,7 +5347,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       // Fast typewriter for whole replies: ~40 steps, under a second,
       // paragraphs and formatting preserved exactly.
       var x = String(text || "");
-      if (!onPartial || !x) return;
+      if (!onPartialNow() || !x) return;
       if (emittedLen >= x.length - 2) { emitPartial(x, true); return; }
       var step = Math.max(18, Math.ceil(x.length / 40));
       for (var i = emittedLen; i < x.length; i += step) {
@@ -5759,6 +5765,235 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     try { mergeDbInto(db, load()); } catch (e) {}
     return db;
   }
+
+  // ---- Buro answers finish in the background ----
+  // Sending a question first saves it as a pending job on the device,
+  // then Buro answers independently of the chat screen: going back to
+  // the lesson, opening another part of the site or switching chats
+  // never stops the answer. When it is ready it is written straight
+  // into the saved chat and pushed to Firebase by the normal student
+  // sync, so it is waiting in the chat whenever the student returns.
+  // If the website itself was closed while Buro was answering, the
+  // saved job is picked up again automatically on the next open, the
+  // answer is generated in the background and delivered to the same
+  // chat — the student never has to ask twice.
+  var buroJobsRunning = {};   // jobId -> Promise, this tab only
+  function buroPendingKey(email) { return "reduog-buro-pending-v1:" + email; }
+  function buroReadPending(email) {
+    var list = lsJSON(buroPendingKey(email), []);
+    return Array.isArray(list) ? list.filter(function (j) {
+      return j && j.id && Array.isArray(j.messages) && j.messages.length;
+    }) : [];
+  }
+  function buroWritePending(email, list) {
+    if (!list.length) { lsRemove(buroPendingKey(email)); return; }
+    lsSet(buroPendingKey(email), JSON.stringify(list.slice(-5)));
+  }
+  function buroSaveJob(email, job) {
+    var list = buroReadPending(email).filter(function (j) { return j.id !== job.id; });
+    list.push(job);
+    buroWritePending(email, list);
+  }
+  function buroClearJob(email, jobId) {
+    buroWritePending(email, buroReadPending(email).filter(function (j) { return j.id !== jobId; }));
+  }
+  function buroMsgEq(a, b) {
+    return !!a && !!b && a.role === b.role &&
+      String(a.content || "") === String(b.content || "");
+  }
+  // Where does this job's question sit inside a saved chat? The chat
+  // may hold more earlier messages than the job (only the last 40 are
+  // sent to Buro), so the job's messages are matched against the
+  // chat's tail first, then by the last two messages. Returns
+  // { chat, idx } — idx is the question's index — or null.
+  function buroFindJobChat(chats, job) {
+    var jm = job.messages, i, k;
+    for (i = 0; i < chats.length; i++) {
+      var msgs = (chats[i] && chats[i].messages) || [];
+      if (msgs.length < jm.length) continue;
+      var off = msgs.length - jm.length, ok = true;
+      for (k = 0; k < jm.length; k++) {
+        if (!buroMsgEq(msgs[off + k], jm[k])) { ok = false; break; }
+      }
+      if (ok) return { chat: chats[i], idx: msgs.length - 1 };
+    }
+    var last = jm[jm.length - 1], prev = jm[jm.length - 2];
+    for (i = 0; i < chats.length; i++) {
+      var list = (chats[i] && chats[i].messages) || [];
+      for (k = list.length - 1; k >= 0; k--) {
+        if (buroMsgEq(list[k], last) &&
+            (!prev || k === 0 || buroMsgEq(list[k - 1], prev))) {
+          return { chat: chats[i], idx: k };
+        }
+      }
+    }
+    return null;
+  }
+  function buroJobDelivered(email, job) {
+    var chats = lsJSON(extrasKeys(email).chats, []);
+    if (!Array.isArray(chats)) return false;
+    var found = buroFindJobChat(chats, job);
+    if (!found) return false;
+    var next = found.chat.messages[found.idx + 1];
+    return !!(next && next.role === "assistant");
+  }
+  // Put the finished answer into the saved chat (right after its
+  // question) and sync it to Firebase, whether or not the chat screen
+  // is open. If the chat screen is open it refreshes from this write.
+  function buroDeliverReply(email, job, reply) {
+    try {
+      var key = extrasKeys(email).chats;
+      var chats = lsJSON(key, []);
+      if (!Array.isArray(chats)) chats = [];
+      var found = buroFindJobChat(chats, job);
+      var nowIso = new Date().toISOString();
+      if (found) {
+        var next = found.chat.messages[found.idx + 1];
+        if (next && next.role === "assistant") return; // already delivered
+        found.chat.messages.splice(found.idx + 1, 0,
+          { role: "assistant", content: reply });
+        found.chat.messages = found.chat.messages.slice(-200);
+        found.chat.updatedAt = nowIso;
+        chats = [found.chat].concat(chats.filter(function (c) { return c !== found.chat; }));
+      } else {
+        // The chat is not on this device (deleted, or the site was
+        // closed before it saved): bring it back with the answer
+        // rather than losing the reply.
+        var firstUser = job.messages.filter(function (m) { return m.role === "user"; })[0];
+        var title = firstUser
+          ? String(firstUser.content || "").replace(/\s+/g, " ").trim() : "";
+        chats.unshift({
+          id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+          title: title.length > 90 ? title.slice(0, 90) + "…" : (title || "New chat"),
+          messages: job.messages.concat([{ role: "assistant", content: reply }]).slice(-200),
+          subject: job.subject || "", unitTitle: job.unitTitle || "",
+          unitFocus: job.unitFocus || "", terms: job.terms || "",
+          createdAt: job.startedAt ? new Date(job.startedAt).toISOString() : nowIso,
+          updatedAt: nowIso
+        });
+      }
+      chats = chats.slice(0, 60);
+      var raw = JSON.stringify(chats);
+      lsSet(key, raw);
+      broadcastExtras(key, raw);
+      scheduleStudentPush(email);
+    } catch (e) {}
+  }
+  function buroRunJob(email, job, buroArgs) {
+    if (buroJobsRunning[job.id]) return buroJobsRunning[job.id];
+    // Claim the job for this tab (heartbeat below) so another tab or
+    // window does not answer the same question twice; if this tab
+    // closes, the claim goes stale and the next open resumes the job.
+    job.claimTab = liveTabId;
+    job.claimAt = Date.now();
+    buroSaveJob(email, job);
+    var heartbeat = setInterval(function () {
+      var list = buroReadPending(email);
+      var cur = list.filter(function (j) { return j.id === job.id; })[0];
+      if (cur && cur.claimTab === liveTabId) {
+        cur.claimAt = Date.now();
+        buroWritePending(email, list);
+      }
+    }, 5000);
+    var run = function () { return aiReply(buroArgs); };
+    window.__buroQueue = (window.__buroQueue || Promise.resolve()).then(run, run);
+    var p = window.__buroQueue.then(function (reply) {
+      reply = String(reply || "").replace(/\s*\[key:[A-D]\]/gi, "");
+      clearInterval(heartbeat);
+      delete buroJobsRunning[job.id];
+      buroDeliverReply(email, job, reply);
+      buroClearJob(email, job.id);
+      try {
+        window.dispatchEvent(new CustomEvent("reduog-buro-job-done",
+          { detail: { email: email, jobId: job.id } }));
+      } catch (e) {}
+      return reply;
+    }, function (err) {
+      clearInterval(heartbeat);
+      delete buroJobsRunning[job.id];
+      job.tries = (job.tries || 0) + 1;
+      if (job.tries >= 3) buroClearJob(email, job.id);
+      else {
+        job.claimTab = "";
+        job.claimAt = 0;
+        buroSaveJob(email, job);
+        setTimeout(function () { buroResumePending(email); }, 30000);
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("reduog-buro-job-done",
+          { detail: { email: email, jobId: job.id } }));
+      } catch (e) {}
+      throw err;
+    });
+    buroJobsRunning[job.id] = p;
+    p.catch(function () {}); // background job: never an unhandled rejection
+    return p;
+  }
+  function buroArgsForJob(email, job) {
+    var a = null;
+    try { a = find(load(), email); } catch (e) {}
+    var firstName = a
+      ? String((a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || "")
+          .trim().split(/\s+/)[0].replace(/[^A-Za-zሀ-፿'-]/g, "")
+      : "";
+    if (/^student$/i.test(firstName)) firstName = "";
+    if (firstName) firstName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
+    return { stream: job.stream, subject: job.subject, unitTitle: job.unitTitle,
+      unitFocus: job.unitFocus, terms: job.terms, messages: job.messages,
+      studentFirstName: firstName,
+      studentGender: (a && a.kyc && a.kyc.gender) || "" };
+  }
+  var buroResumeTimers = {};
+  // Pick up any saved job that has no answer yet — after closing the
+  // website mid-answer, coming back online, or refocusing the tab.
+  function buroResumePending(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    buroReadPending(email).forEach(function (job) {
+      if (buroJobsRunning[job.id]) return;
+      if (buroJobDelivered(email, job)) { buroClearJob(email, job.id); return; }
+      var claimAge = Date.now() - (job.claimAt || 0);
+      if (job.claimTab && job.claimTab !== liveTabId && claimAge < 15000) {
+        // Another tab/window is answering this right now; check back
+        // in case that tab closes before the answer lands.
+        if (!buroResumeTimers[email]) {
+          buroResumeTimers[email] = setTimeout(function () {
+            buroResumeTimers[email] = null;
+            buroResumePending(email);
+          }, 16000 - claimAge);
+        }
+        return;
+      }
+      buroRunJob(email, job, buroArgsForJob(email, job));
+    });
+  }
+  try {
+    // The chat screen asks this when it opens: is Buro still answering
+    // the last question in this chat (sent before leaving/closing)?
+    window.__buroPendingFor = function (email, lastUserContent) {
+      try {
+        email = String(email || "").toLowerCase();
+        return buroReadPending(email).some(function (job) {
+          var last = job.messages[job.messages.length - 1];
+          return last && last.role === "user" &&
+            String(last.content || "") === String(lastUserContent || "") &&
+            !buroJobDelivered(email, job);
+        });
+      } catch (e) { return false; }
+    };
+    window.__buroResumePending = buroResumePending;
+    window.addEventListener("online", function () {
+      buroResumePending(currentSessionEmail());
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        buroResumePending(currentSessionEmail());
+      }
+    });
+    // Reopen after closing the site mid-answer: resume at once.
+    setTimeout(function () { buroResumePending(currentSessionEmail()); }, 1200);
+  } catch (e) {}
+
 
   var actions = {
     signUp: async function (db, args) {
@@ -6317,11 +6552,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (/^student$/i.test(buroFirstName)) buroFirstName = "";
       if (buroFirstName) buroFirstName = buroFirstName.charAt(0).toUpperCase() + buroFirstName.slice(1);
       var buroArgs = Object.assign({}, args, { studentFirstName: buroFirstName, studentGender: (a.kyc && a.kyc.gender) || "" });
-      // Queue Buro requests: one at a time, in order — rapid sending
-      // never freezes the UI or races replies out of order. aiReply
-      // retries online routes itself; it never answers locally.
-    window.__buroQueue = (window.__buroQueue || Promise.resolve()).then(function () { return aiReply(buroArgs); }, function () { return aiReply(buroArgs); });
-    var reply = String(await window.__buroQueue || "").replace(/\s*\[key:[A-D]\]/gi, "");
+      // Save the question as a background job BEFORE Buro starts, then
+      // answer through it: leaving the chat (or closing the website)
+      // no longer stops the answer — it is delivered into the saved
+      // chat and synced when ready, and resumed on the next open if
+      // the site was closed. Requests still queue one at a time, in
+      // order, and aiReply retries online routes itself.
+      var job = { id: "j" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        startedAt: Date.now(), tries: 0, stream: args.stream, subject: args.subject,
+        unitTitle: args.unitTitle, unitFocus: args.unitFocus, terms: args.terms,
+        messages: (args.messages || []).slice(-40) };
+      var reply = await buroRunJob(String(a.email || "").toLowerCase(), job, buroArgs);
       log(a, "ai_tutor_asked", args.unitTitle, args.subject);
       scheduleStudentPush(a.email);
       return { reply: reply };
@@ -6373,13 +6614,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             // idle-delayed — the panel opens with cached data and
             // refreshes in place when the prefetch lands.
             background(function () { return ensureAdminSync(load(), false); });
-          } else backgroundIdle(function () {
+          } else {
+            // A Buro answer interrupted by closing the site resumes
+            // in the background as soon as the student is back.
+            buroResumePending(syncEmail);
+            backgroundIdle(function () {
             // Launch/reopen: silent background pull + push of any
             // queued offline work. No sync UI, ever. The live
             // unlock/lock check runs too, unthrottled by full sync.
             checkStudentLive(syncEmail, true).catch(function () {});
             return syncStudentNow(syncEmail, false);
-          });
+            });
+          }
         }
       }
       var db = load();
@@ -6416,7 +6662,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.8da288aa.js",
+    core: "assets/core.d0851c2c.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
