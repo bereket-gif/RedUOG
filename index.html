@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="reduog-build" content="2026-12-18.20" />
+<meta name="reduog-build" content="2026-12-21.22" />
 <style>html{background:#f7f8f5}</style>
 <script>/* Slow-connection line, armed from the very first bytes: if the
    app has not rendered within 3 seconds of opening, show one small
@@ -137,7 +137,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
-<link rel="preload" as="script" href="assets/core.d0851c2c.js" />
+<link rel="preload" as="script" href="assets/core.5600e4a8.js" />
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
 <script>/* Lazy-load images/PDF frames: never block first paint. */
@@ -281,7 +281,7 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes&&m.addedNo
    typed text are snapshotted and restored after the reload. */
 (function () {
   "use strict";
-  var BUILD = "2026-12-18.20";
+  var BUILD = "2026-12-21.22";
   /* Current build, exposed for the offline APK's native updater
      (window.ReduogApp) to compare against the latest website build.
      The Settings "Check for updates" button renders ONLY when that
@@ -1634,6 +1634,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
       syncUpdatedAt: a.syncUpdatedAt || 0,
       announcementSeen: clone(a.announcementSeen || {}),
+      uidKnown: !!a.uid,
       mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [],
       notes: adminNotesOut(lsJSON("study-notes-" + a.email, [])),
       chats: adminChatsOut(lsJSON("reduog-buro-chats-v1:" + a.email, [])) };
@@ -2234,7 +2235,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   // ---- account snapshot / merge ----
   function accountSnapshot(a) {
     applyAutoUnlock(a);
-    return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked,
+    return { email: a.email, uid: a.uid || "", provider: a.provider, role: a.role, blocked: !!a.blocked,
       unlockAll: effectiveUnlockAll(a), unlockAllAt: a.unlockAllAt || 0,
       createdAt: a.createdAt, kyc: clone(a.kyc), profile: clone(a.profile),
       attempts: clone(a.attempts || []), sessions: clone(a.sessions || []),
@@ -2260,6 +2261,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (!snap) return local;
     var cloudProfileAt = snap.profileUpdatedAt || 0;
     var localProfileAt = local.profileUpdatedAt || 0;
+    if (snap.uid) local.uid = snap.uid;
     if (snap.createdAt && (!local.createdAt || snap.createdAt < local.createdAt)) local.createdAt = snap.createdAt;
     if (snap.provider && local.provider !== "local") local.provider = snap.provider;
     if (cloudProfileAt > localProfileAt) {
@@ -2939,7 +2941,11 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   // ---- Admin announcements / AD + student presence ----
   // Admin sends an announcement (text, warning/info, optional image or
-  // PDF) to all students or one stream. It is saved permanently in
+  // PDF) to all students, one stream, or ONE single student (a personal
+  // notification). Every AD is view-once and carries an expiry date
+  // (2 days by default, admin can pick another length or exact date):
+  // after that date a student who has not seen it never receives it.
+  // It is saved permanently in
   // Firebase: metadata in the student-readable reduogAdmin/files doc
   // (the same doc that already carries the public library file list),
   // attachment bytes in reduogAdmin/file-<id>-<chunk> docs (each well
@@ -2958,19 +2964,88 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     if (!db.announcements) db.announcements = [];
     return db.announcements;
   }
-  function annTarget(v) { return v === "natural" || v === "social" ? v : "all"; }
+  function annTarget(v) {
+    return v === "natural" || v === "social" || v === "single" ? v : "all";
+  }
+  // A single-student AD never puts that student's email in the
+  // student-readable doc: only this hashed key travels, and each
+  // student matches it against their own email (same trick as the
+  // unlock states). The plain email/name stay in the admin history.
+  function annTargetKey(email) {
+    return hashStr("ann-target:" + String(email || "").toLowerCase());
+  }
+  function annExpiredByDate(a) {
+    return !!(a && a.expiresAt && Date.now() >= a.expiresAt);
+  }
+  // Stamp publish time + expiry date together: the length counts from
+  // the moment students can first see it, even if publishing was queued.
+  function annPublishStamp(ann) {
+    ann.publishedAt = Date.now();
+    if (ann.expireAtChosen) ann.expiresAt = ann.expireAtChosen;
+    else if (ann.expireDurationMs) ann.expiresAt = ann.publishedAt + ann.expireDurationMs;
+    ann.updatedAt = Date.now();
+  }
   function annKind(v) { return v === "warning" || v === "info" ? v : "announcement"; }
+  // Single-student notifications are encrypted (AES-GCM) with a key
+  // derived from that student's own Firebase uid + email, which only
+  // their signed-in app (and the admin registry) knows. The shared
+  // student-readable doc therefore carries only ciphertext for them:
+  // title, text, file name and attachment bytes are unreadable to
+  // every other student, even though delivery rides the same doc.
+  function annB64(bytes) {
+    var s = "";
+    for (var i = 0; i < bytes.length; i += 32768) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+    }
+    return btoa(s);
+  }
+  function annUnb64(str) {
+    var bin = atob(str), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function annCryptoKey(uid, email) {
+    var digest = await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode("reduog-ann-v1:" + uid + ":" +
+        String(email || "").toLowerCase()));
+    return crypto.subtle.importKey("raw", digest, "AES-GCM", false,
+      ["encrypt", "decrypt"]);
+  }
+  async function annEncrypt(uid, email, plain) {
+    var key = await annCryptoKey(uid, email);
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv },
+      key, new TextEncoder().encode(String(plain)));
+    var out = new Uint8Array(12 + cipher.byteLength);
+    out.set(iv); out.set(new Uint8Array(cipher), 12);
+    return annB64(out);
+  }
+  async function annDecrypt(uid, email, packed) {
+    var raw = annUnb64(packed);
+    var key = await annCryptoKey(uid, email);
+    var plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.subarray(0, 12) }, key, raw.subarray(12));
+    return new TextDecoder().decode(plain);
+  }
   function annStudentMeta(a) {
-    return { id: a.id, title: a.title || "", text: a.text || "", kind: annKind(a.kind),
-      target: annTarget(a.target), createdAt: a.createdAt || 0,
-      publishedAt: a.publishedAt || 0, fileName: a.fileName || "",
+    var single = annTarget(a.target) === "single";
+    return { id: a.id,
+      title: single ? "" : (a.title || ""), text: single ? "" : (a.text || ""),
+      enc: single ? (a.enc || "") : "", kind: annKind(a.kind),
+      target: annTarget(a.target),
+      targetKey: annTarget(a.target) === "single"
+        ? (a.targetKey || (a.targetEmail ? annTargetKey(a.targetEmail) : "")) : "",
+      expiresAt: a.expiresAt || 0, viewOnce: true, createdAt: a.createdAt || 0,
+      publishedAt: a.publishedAt || 0, fileName: single ? "" : (a.fileName || ""),
       mimeType: a.mimeType || "", sizeBytes: a.sizeBytes || 0,
       chunkCount: a.chunkCount || 0, previewMimeType: a.previewMimeType || "",
       previewChunkCount: a.previewChunkCount || 0 };
   }
   function annActiveMeta(db) {
     return announcementsOf(db)
-      .filter(function (a) { return a.status === "active" && a.publishedAt; })
+      .filter(function (a) {
+        return a.status === "active" && a.publishedAt && !annExpiredByDate(a);
+      })
       .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); })
       .map(annStudentMeta);
   }
@@ -3104,6 +3179,8 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!src || !src.id) return;
       var cur = all.find(function (a) { return a.id === src.id; });
       if (!cur) { all.push(clone(src)); return; }
+      var keepTargetEmail = cur.targetEmail, keepTargetName = cur.targetName,
+        keepTargetUid = cur.targetUid, keepEnc = cur.enc;
       // Expired always wins over active (an expire must never undo),
       // otherwise the newer record wins.
       if (src.status === "expired" && cur.status !== "expired") {
@@ -3113,7 +3190,12 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       } else {
         if (!cur.thumbDataUrl && src.thumbDataUrl) cur.thumbDataUrl = src.thumbDataUrl;
         if (!cur.publishedAt && src.publishedAt) cur.publishedAt = src.publishedAt;
+        if (!cur.expiresAt && src.expiresAt) cur.expiresAt = src.expiresAt;
       }
+      if (!cur.targetEmail && keepTargetEmail) cur.targetEmail = keepTargetEmail;
+      if (!cur.targetName && keepTargetName) cur.targetName = keepTargetName;
+      if (!cur.targetUid && keepTargetUid) cur.targetUid = keepTargetUid;
+      if (!cur.enc && keepEnc) cur.enc = keepEnc;
     });
     all.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
     db.announcements = all.slice(0, 100);
@@ -3124,7 +3206,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     announcementsOf(db).forEach(function (a) {
       if (a.status === "queued" && a.chunksWritten) {
         a.status = "active";
-        if (!a.publishedAt) a.publishedAt = Date.now();
+        if (!a.publishedAt) annPublishStamp(a);
         a.publishPending = false;
         a.updatedAt = Date.now();
       }
@@ -3159,10 +3241,19 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   function annEligibleFor(a, ann) {
     if (!a || a.role === "admin" || a.blocked) return false;
+    // Past its expiry date: never delivered, seen or not.
+    if (annExpiredByDate(ann)) return false;
+    var target = annTarget(ann.target);
+    if (target === "single") {
+      // Only that one student — matched by hashed key so the shared
+      // doc never names them. Works the same on website and APK.
+      if (ann.targetKey) return ann.targetKey === annTargetKey(a.email);
+      return !!ann.targetEmail &&
+        String(ann.targetEmail).toLowerCase() === String(a.email || "").toLowerCase();
+    }
     // Sent to the students who had an account when it was published;
     // a brand-new sign-up afterwards does not get old announcements.
     if (ann.publishedAt && a.createdAt && Date.parse(a.createdAt) > ann.publishedAt) return false;
-    var target = annTarget(ann.target);
     if (target === "all") return true;
     var stream = confirmedStream(a) || validStream(a.profile && a.profile.stream);
     return stream === target;
@@ -3194,7 +3285,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
   }
   function localActiveAnnouncements() {
     return announcementsOf(load())
-      .filter(function (a) { return a.status === "active" && a.publishedAt; })
+      .filter(function (a) {
+        return a.status === "active" && a.publishedAt && !annExpiredByDate(a);
+      })
       .map(function (a) {
         var meta = annStudentMeta(a);
         meta._local = true;
@@ -3250,6 +3343,24 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       return showNextAnnouncement(email, sess);
     }
     ann = still;
+    if (ann.enc) {
+      // Personal notification: only this student's own account can
+      // open it. Without their cloud session yet, wait — never mark
+      // seen, never show ciphertext.
+      try {
+        if (!sess || !sess.uid) throw new Error("no-session");
+        var opened = JSON.parse(await annDecrypt(sess.uid, email, ann.enc));
+        ann = Object.assign({}, ann, { title: opened.title || "",
+          text: opened.text || "", fileName: opened.fileName || "" });
+      } catch (e) {
+        annState.queue.unshift(ann);
+        annState.showing = false;
+        annState.lastCheckAt = 0;
+        setTimeout(function () { checkAnnouncements(email, true); },
+          cloudRetryDelay(15000));
+        return;
+      }
+    }
     // Prepare the attachment before the 8 seconds start, so the full
     // 8 seconds are the announcement itself, not a loading spinner.
     var mediaUrl = "", blobUrl = "", isPdf = ann.mimeType === "application/pdf";
@@ -3261,15 +3372,18 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       } else if (ann.previewChunkCount) {
         var prev = await readAnnChunks(sess, ann, "-p", ann.previewChunkCount);
         if (prev == null) throw new Error("preview");
+        if (ann.enc) prev = await annDecrypt(sess.uid, email, prev);
         mediaUrl = "data:" + (ann.previewMimeType || "image/jpeg") + ";base64," + prev;
         isPdf = false;
       } else if (ann.chunkCount && !isPdf) {
         var img = await readAnnChunks(sess, ann, "", ann.chunkCount);
         if (img == null) throw new Error("image");
+        if (ann.enc) img = await annDecrypt(sess.uid, email, img);
         mediaUrl = "data:" + (ann.mimeType || "image/jpeg") + ";base64," + img;
       } else if (ann.chunkCount && isPdf) {
         var pdf = await readAnnChunks(sess, ann, "", ann.chunkCount);
         if (pdf == null) throw new Error("pdf");
+        if (ann.enc) pdf = await annDecrypt(sess.uid, email, pdf);
         var bin = atob(pdf);
         var bytes = new Uint8Array(bin.length);
         for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -3292,9 +3406,15 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       setTimeout(function () { checkAnnouncements(email, true); }, cloudRetryDelay(30000));
       return;
     }
+    if (annExpiredByDate(ann)) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
     var kind = annKind(ann.kind);
     var accent = kind === "warning" ? "#E8A33D" : kind === "info" ? "#38BDF8" : "#2EAF6E";
     var kindLabel = kind === "warning" ? "⚠️ Warning" : kind === "info" ? "ℹ️ Information" : "📣 Announcement";
+    var singleForMe = annTarget(ann.target) === "single";
+    if (singleForMe) kindLabel = "🔔 Notification";
     var overlay = annEl("div",
       "position:fixed;inset:0;z-index:2147483000;background:#0B100D;color:#EDF4EF;" +
       "display:flex;flex-direction:column;font-family:Nunito,system-ui,sans-serif;" +
@@ -3312,8 +3432,13 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
     head.appendChild(annEl("span",
       "background:" + accent + ";color:#101613;font-weight:900;border-radius:999px;padding:5px 12px;font-size:14px",
       kindLabel));
+    if (singleForMe) {
+      head.appendChild(annEl("span",
+        "background:rgba(255,255,255,.12);color:#EDF4EF;font-weight:900;border-radius:999px;padding:5px 12px;font-size:14px;white-space:nowrap",
+        "👁️ View once"));
+    }
     head.appendChild(annEl("span", "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800;color:#A3B8AB;font-size:14px",
-      "From Remedial UOG 2019"));
+      singleForMe ? "From Remedial UOG 2019 · only for you" : "From Remedial UOG 2019"));
     var count = annEl("span",
       "font-weight:900;font-size:16px;background:rgba(255,255,255,.1);border-radius:999px;padding:5px 12px",
       "8s");
@@ -3807,6 +3932,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       keep.activity = unionBy(keep.activity, other.activity, function (x) {
         return [x.type, x.detail, x.createdAt].join("|");
       }, 100);
+      if (!keep.uid && other.uid) keep.uid = other.uid;
       keep.lastSeenAt = Math.max(keep.lastSeenAt || 0, other.lastSeenAt || 0);
       keep.onlineUntil = Math.max(keep.onlineUntil || 0, other.onlineUntil || 0);
       keep.announcementSeen = Object.assign({}, other.announcementSeen || {}, keep.announcementSeen || {});
@@ -3898,6 +4024,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         var presenceDoc = await fsGet("users/" + encodeURIComponent(id) + "/sync/presence", sess);
         var presence = presenceDoc.data || null;
         var ud = await fsGet("users/" + encodeURIComponent(id) + "/sync/account", sess);
+        if (ud.data && ud.data.account) ud.data.account.uid = id;
         if (ud.data && ud.data.account && presence) {
           ud.data.account.lastSeenAt = Math.max(ud.data.account.lastSeenAt || 0, presence.lastSeenAt || 0);
           ud.data.account.onlineUntil = presence.onlineUntil || ud.data.account.onlineUntil || 0;
@@ -3906,7 +4033,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         // Account doc missing: the parent doc still proves the sign-up.
         var pd = await fsGet("users/" + encodeURIComponent(id), sess);
         if (pd.data && pd.data.email) {
-          return { data: { account: { email: pd.data.email, provider: "firebase",
+          return { data: { account: { email: pd.data.email, uid: id, provider: "firebase",
             role: "student", blocked: false, createdAt: "", kyc: null, profile: null,
             attempts: [], sessions: [], units: [], activity: [],
             syncUpdatedAt: pd.updatedAt || 0, profileUpdatedAt: 0 } },
@@ -6243,12 +6370,17 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             return { name: (a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || a.email,
               email: a.email, seenAt: a.announcementSeen[ann.id] };
           })
-          .sort(function (x, y) { return (x.seenAt || 0) - (y.seenAt || 0); });
+          .sort(function (x, y) { return (y.seenAt || 0) - (x.seenAt || 0); });
+        var autoExpired = ann.status === "active" && annExpiredByDate(ann);
         return Object.assign({}, annStudentMeta(ann), {
-          status: ann.status || "active", expiredAt: ann.expiredAt || 0,
+          status: autoExpired ? "expired" : (ann.status || "active"),
+          expiredAt: ann.expiredAt || (autoExpired ? ann.expiresAt : 0),
+          autoExpired: autoExpired,
+          targetEmail: ann.targetEmail || "", targetName: ann.targetName || "",
           publishPending: !!ann.publishPending,
           thumbDataUrl: ann.thumbDataUrl || "",
           seenCount: seenStudents.length, eligibleCount: eligible.length,
+          lastSeenAt: seenStudents.length ? seenStudents[0].seenAt : 0,
           seenStudents: seenStudents
         });
       }).sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
@@ -6276,6 +6408,34 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (mimeType.indexOf("image/") === 0 && sizeBytes > 900 * 1024) {
         throw new Error("That image is still too big after compression. Please choose a smaller image.");
       }
+      var target = annTarget(args.target);
+      var targetStudent = null;
+      if (target === "single") {
+        var wanted = String(args.targetEmail || "").trim().toLowerCase();
+        targetStudent = db.accounts.find(function (a) {
+          return a.role !== "admin" && String(a.email || "").toLowerCase() === wanted;
+        }) || null;
+        if (!targetStudent) {
+          throw new Error("Choose the one student this notification is for first.");
+        }
+        if (!targetStudent.uid) {
+          throw new Error("That student has not opened the app online yet, so a private notification cannot be locked to their account. Ask them to open the app once while online, then send again — nothing was delivered.");
+        }
+      }
+      // Expiry date for every AD: an exact chosen date, or a length
+      // (2 days unless the admin picked another). View-once always.
+      var expireAtChosen = Number(args.expiresAt || 0);
+      var expireDurationMs = 0;
+      if (expireAtChosen) {
+        if (!(expireAtChosen > Date.now() + 5 * 60 * 1000) ||
+            expireAtChosen > Date.now() + 90 * 24 * 3600 * 1000) {
+          throw new Error("Pick an expiry date in the future, within the next 90 days.");
+        }
+      } else {
+        var expireDays = Number(args.expireDays || 2);
+        if (!(expireDays > 0)) expireDays = 2;
+        expireDurationMs = Math.min(Math.max(expireDays, 1 / 24), 30) * 24 * 3600 * 1000;
+      }
       var sess = await fbSessionFor(ADMIN_EMAIL, true);
       if (!sess) {
         throw new Error("Admin cloud is not connected, so the announcement was not sent. " +
@@ -6283,7 +6443,16 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }
       var ann = {
         id: String(Date.now()) + String(Math.floor(Math.random() * 900 + 100)),
-        title: title, text: text, kind: annKind(args.kind), target: annTarget(args.target),
+        title: title, text: text, kind: annKind(args.kind), target: target,
+        targetEmail: targetStudent ? targetStudent.email : "",
+        targetName: targetStudent
+          ? ((targetStudent.kyc && targetStudent.kyc.fullName) ||
+             (targetStudent.profile && targetStudent.profile.name) ||
+             targetStudent.email) : "",
+        targetKey: targetStudent ? annTargetKey(targetStudent.email) : "",
+        targetUid: targetStudent ? targetStudent.uid : "", enc: "",
+        expireDurationMs: expireDurationMs, expireAtChosen: expireAtChosen,
+        expiresAt: 0, viewOnce: true,
         status: "queued", createdAt: Date.now(), publishedAt: 0, expiredAt: 0,
         updatedAt: Date.now(), fileName: String(args.fileName || "").slice(0, 160),
         mimeType: dataBase64 ? mimeType : "", sizeBytes: dataBase64 ? sizeBytes : 0,
@@ -6293,6 +6462,23 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
         thumbDataUrl: String(args.thumbDataUrl || "").slice(0, 60000),
         chunksWritten: false, publishPending: false
       };
+      if (targetStudent) {
+        // Lock the words (and below, the file) to that one account.
+        ann.enc = await annEncrypt(targetStudent.uid, targetStudent.email,
+          JSON.stringify({ title: title, text: text,
+            fileName: ann.fileName }));
+        if (dataBase64) {
+          dataBase64 = await annEncrypt(targetStudent.uid,
+            targetStudent.email, dataBase64);
+        }
+        if (previewBase64) {
+          previewBase64 = await annEncrypt(targetStudent.uid,
+            targetStudent.email, previewBase64);
+        }
+        ann.chunkCount = dataBase64 ? annChunks(dataBase64).length : 0;
+        ann.previewChunkCount = previewBase64
+          ? annChunks(previewBase64).length : 0;
+      }
       announcementsOf(db).unshift(ann);
       // Attachment bytes first, then the student-readable metadata:
       // a student can never fetch a half-uploaded announcement.
@@ -6310,19 +6496,20 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       }
       ann.chunksWritten = true;
       ann.status = "active";
-      ann.publishedAt = Date.now();
-      ann.updatedAt = Date.now();
+      annPublishStamp(ann);
       var published = await publishAnnouncements(db, sess);
       if (!published) {
         ann.status = "queued";
         ann.publishedAt = 0;
+        ann.expiresAt = 0;
         ann.publishPending = true;
         scheduleAdminPush();
         return { ok: true, queued: true, id: ann.id,
           message: "Announcement saved. It will be delivered automatically as soon as the cloud connection is back." };
       }
       scheduleAdminPush();
-      return { ok: true, queued: false, id: ann.id };
+      return { ok: true, queued: false, id: ann.id, expiresAt: ann.expiresAt,
+        targetEmail: ann.targetEmail, targetName: ann.targetName };
     },
     adminExpireAnnouncement: async function (db, args) {
       requireAdmin(db, args.token);
@@ -6349,7 +6536,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!sess) throw new Error("Admin cloud is not connected yet. Try again when you are online.");
       if (ann.status === "queued" && ann.chunksWritten) {
         ann.status = "active";
-        if (!ann.publishedAt) ann.publishedAt = Date.now();
+        if (!ann.publishedAt) annPublishStamp(ann);
         ann.updatedAt = Date.now();
       }
       var published = await publishAnnouncements(db, sess);
@@ -6367,6 +6554,9 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
       if (!sess) throw new Error("Admin cloud is not connected, so the file cannot be previewed yet.");
       var data = await readAnnChunks(sess, ann, "", ann.chunkCount);
       if (data == null) throw new Error("The announcement file could not be loaded.");
+      if (ann.enc && ann.targetUid) {
+        data = await annDecrypt(ann.targetUid, ann.targetEmail, data);
+      }
       return { announcement: annStudentMeta(ann),
         url: "data:" + (ann.mimeType || "application/octet-stream") + ";base64," + data };
     },
@@ -6509,7 +6699,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
             a.activity.some(function (x) { return Date.now() - Date.parse(x.createdAt) < 90000; });
         }).length,
         activeAnnouncements: announcementsOf(db).filter(function (a) {
-          return a.status === "active";
+          return a.status === "active" && !annExpiredByDate(a);
         }).length,
         cloud: clone(cloudStatus),
         apkForceUpdate: normalizeApkForce(db.apkForceUpdate),
@@ -6662,7 +6852,7 @@ html.buro-open,body.buro-open{height:100%;overflow:hidden!important;overscroll-b
    exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    core: "assets/core.d0851c2c.js",
+    core: "assets/core.5600e4a8.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.0e51eaecc4.js",
     pdf: "assets/pdf.6076126633.js"
