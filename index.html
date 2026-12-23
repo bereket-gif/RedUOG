@@ -2,19 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<!-- Version 1.1.1 (scheme: 1.1.1 ... 1.1.10, then 1.2.0).
+<!-- Version 1.1.2 (scheme: 1.1.1 ... 1.1.10, then 1.2.0).
      The FIRST meta is a legacy ordering token only: APKs/tabs on the
      old date scheme (live 2026-12-23.37) read the first reduog-build
-     meta and compare numerically, so 2026-12-23.39 is what tells them
-     1.1.1 is newer and lets them update/unlock. It is never displayed;
-     the second meta is the real version. Next releases: 1.1.2 =
-     2026-12-23.40 ... 1.1.10 = .48, 1.2.0 = .49 (+1 each release). -->
-<meta name="reduog-build" content="2026-12-23.39" />
-<meta name="reduog-build" content="1.1.1" />
+     meta and compare numerically, so 2026-12-23.40 is what tells them
+     1.1.2 is newer and lets them update/unlock. It is never displayed;
+     the second meta is the real version. Next releases: 1.1.3 =
+     2026-12-23.41 ... 1.1.10 = .48, 1.2.0 = .49 (+1 each release).
+     1.1.2 changes ONLY this file: every hashed chunk name is the same
+     as 1.1.1, so a phone that already opened 1.1.1 re-downloads no
+     chunk at all, and a phone still on .37 reuses its cached
+     core/css/study/mock/pdf — only head/backend are new to it. -->
+<meta name="reduog-build" content="2026-12-23.40" />
+<meta name="reduog-build" content="1.1.2" />
 <style>html{background:#f7f8f5}</style>
 <script>/* Decide before first paint: a signed-in student, the admin, the
-   APK and password-reset links go straight to the full app (loading
-   view); everyone else gets the tiny sign-in shell below with NO
+   APK and password-reset links go straight to the library skeleton
+   home below while the app parts load quietly behind it; everyone
+   else gets the tiny sign-in shell below with NO
    heavy download at all — that is what makes first open work on 2G.
    The shell is plain HTML in this file, so sign-in paints with the
    first bytes and is usable while nothing else has downloaded. */
@@ -173,32 +178,57 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
 [data-mode="signin"] .only-signup,[data-mode="signin"] .only-forgot,
 [data-mode="signup"] .only-forgot,[data-mode="signup"] .only-signin,
 [data-mode="forgot"] .only-signup,[data-mode="forgot"] .only-signin,[data-mode="forgot"] .not-forgot{display:none!important}
-#sh-loading{position:fixed;inset:0;z-index:50;background:#f7f8f5;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
-.reduog-booting #sh-loading{display:flex}
-.sh-spin{width:38px;height:38px;border-radius:50%;border:4px solid #D8E4DA;border-top-color:#0E5A41;animation:sh-spin .9s linear infinite}
-@keyframes sh-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.sh-spin{animation-duration:2.4s}}
-.sh-load-title{margin:0;font-size:1.1rem;font-weight:900}
-.sh-bar{width:min(320px,80vw);height:10px;border-radius:999px;background:#DCE8DE;overflow:hidden}
-.sh-bar i{display:block;height:100%;width:0;background:#0E5A41;border-radius:999px;transition:width .3s}
-.sh-load-sub{margin:0;color:#5F7268;font-weight:700;line-height:1.5;max-width:22rem}
+/* Library skeleton home: what a signed-in student sees the instant
+   the page opens, while the app parts load quietly behind it. It is
+   plain HTML in this file (personalised from this phone's saved
+   account), so it paints with the first bytes on any connection —
+   there is no percent bar and no spinner screen to get stuck on. */
+#sh-boot{position:fixed;inset:0;z-index:50;background:#f7f8f5;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.reduog-booting #sh-boot{display:block}
+.sk-wrap{max-width:36rem;margin:0 auto;padding:2rem 1.25rem 11rem}
+.sk-stream{margin-left:auto;background:#E9F2EC;color:#0E5A41;font-weight:900;font-size:.8rem;border-radius:999px;padding:.35rem .7rem;white-space:nowrap}
+.sk-hi{margin:1.6rem 0 0;font-size:1.7rem;font-weight:900;line-height:1.2}
+.sk-sub{margin:.35rem 0 0;color:#5F7268;font-weight:700}
+.sk-grid{margin-top:1.4rem;display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+.sk-card{background:#fff;border:2px solid #E3EBE5;border-radius:1.25rem;padding:1rem;min-height:7.2rem}
+.sk-ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:1.15rem}
+.sk-name{margin-top:.65rem;font-weight:900;font-size:1.05rem;line-height:1.25}
+.sk-am{color:#5F7268;font-weight:700;font-size:.9rem;margin-top:.15rem}
+.sk-cont{margin-top:.8rem;background:#0E5A41;border-radius:1.25rem;padding:1.1rem;color:#fff}
+.sk-cont b{font-size:1.1rem}
+.sk-cont span{display:block;opacity:.85;font-weight:700;margin-top:.2rem}
+.sk-shine{background:#E3EBE5;border-radius:.6rem;animation:sk-pulse 1.6s ease-in-out infinite}
+@keyframes sk-pulse{0%,100%{opacity:.55}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.sk-shine,.sk-dot{animation:none}}
+.sk-pill{position:fixed;left:50%;transform:translateX(-50%);z-index:52;bottom:max(96px,calc(env(safe-area-inset-bottom,0px) + 96px));display:flex;align-items:center;gap:.55rem;background:#14532D;color:#fff;font-weight:800;font-size:.88rem;padding:.6rem 1rem;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:92vw;text-align:center}
+.sk-dot{width:9px;height:9px;border-radius:50%;background:#7BE3AE;flex:0 0 9px;animation:sk-pulse 1.2s ease-in-out infinite}
+.sk-nav{position:fixed;left:0;right:0;bottom:0;z-index:51;background:#fff;border-top:2px solid #E3EBE5;display:grid;grid-template-columns:repeat(5,1fr);padding:.55rem .25rem max(.55rem,env(safe-area-inset-bottom,0px))}
+.sk-nav span{text-align:center;color:#5F7268;font-weight:800;font-size:.72rem;line-height:1.5}
+.sk-nav span:first-child{color:#0E5A41}
+.sk-nav i{display:block;font-style:normal;font-size:1.15rem;line-height:1.2}
 </style>
 <script>
 /* Remedial UOG 2019 — shell-first loader (2G perfect).
    First open, signed out: ONLY this file downloads. The sign-in /
    sign-up / forgot shell below is plain HTML + a little inline
    script, so it paints and works on any connection, however slow.
-   The heavy parts (head/backend/core/css, then study/mock, pdf on
-   demand) download only after sign-in succeeds — or at once for a
-   returning signed-in student, the admin, reset links and the APK
-   (local files). On fast connections the parts are quietly
-   pre-downloaded into cache while the student types; on 2G/3G or
-   save-data nothing extra downloads until sign-in.
-   Parts are cache-first from Cache Storage (hashed names are
-   immutable): repeat opens need no chunk download at all. A
-   stalled/failed part retries itself with backoff forever — there
-   is no slow-connection error screen and no Retry to tap; the
-   opening view just keeps showing progress until it opens. */
+   Signed in (or just signed in): the library skeleton home paints
+   at once from this file — name, stream and subjects from the
+   account saved on this phone — while the app parts load quietly
+   behind it and swap in when ready. There is no percent bar, no
+   spinner screen and no slow-connection error to get stuck on.
+   Only css + backend + core are needed to open the app; head
+   (update checker, scroll helpers) loads after the app is already
+   on screen, study/mock load in the background / per screen, and
+   pdf only when a PDF is opened. On fast connections the parts are
+   quietly pre-downloaded into cache while the student types; on
+   2G/3G or save-data nothing extra downloads until sign-in.
+   Parts are cache-first: Cache Storage first, then the browser's
+   own HTTP cache without revalidation (hashed names are immutable,
+   so a part cached by an older version is reused as-is — a phone
+   coming from .37 only downloads the changed head/backend, and a
+   phone that opened 1.1.1 downloads no chunk at all). Whatever
+   still has to download retries itself with backoff forever. */
 (function () {
   var CHUNKS = {
     head: "assets/head.7c826301.js",
@@ -209,8 +239,6 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     pdf: "assets/pdf.6076126633.js",
     css: "assets/app.6890c4aa.css"
   };
-  var SIZES = { head: 33182, backend: 325724, core: 853287, css: 60789 };
-  var ESSENTIAL_TOTAL = SIZES.head + SIZES.backend + SIZES.core + SIZES.css;
   var isApk = false;
   try {
     isApk = !!((window.ReduogApp &&
@@ -230,33 +258,20 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     }
     return cachePromise;
   }
-  /* ---- download progress for the opening view ---- */
-  var got = { head: 0, backend: 0, core: 0, css: 0 };
-  function reportProgress() {
-    try {
-      var sum = got.head + got.backend + got.core + got.css;
-      var pct = Math.min(99, Math.floor(sum / ESSENTIAL_TOTAL * 100));
-      window.__reduogLoadPct = pct;
-      var el = document.getElementById("reduog-load-pct");
-      if (el) el.textContent = pct > 0 ? " " + pct + "%" : "";
-      var bar = document.getElementById("reduog-load-bar");
-      if (bar) bar.style.width = pct + "%";
-    } catch (e) {}
-  }
   /* ---- fetch one part, cache-first, stall-detect + auto-retry ---- */
-  function fetchOnce(url, name) {
+  function fetchOnce(url, name, attempt) {
     var ctrl = ("AbortController" in window) ? new AbortController() : null;
-    var opts = { credentials: "same-origin" };
+    /* First try: force-cache — a hashed part the browser already
+       holds (downloaded by an older version) is reused instantly,
+       with no revalidation round-trip on a slow link. Retries use
+       reload, so a damaged cache entry can never trap the open. */
+    var opts = { credentials: "same-origin",
+      cache: attempt <= 1 ? "force-cache" : "reload" };
     if (ctrl) opts.signal = ctrl.signal;
     try { opts.priority = "high"; } catch (e) {}
     return fetch(url, opts).then(function (res) {
       if (!res.ok) throw new Error(url + " " + res.status);
-      if (!res.body || !res.body.getReader) {
-        return res.blob().then(function (b) {
-          if (name in got) { got[name] = SIZES[name]; reportProgress(); }
-          return b;
-        });
-      }
+      if (!res.body || !res.body.getReader) return res.blob();
       var reader = res.body.getReader();
       var parts = [], lastByte = Date.now(), stallTimer = null;
       function armStall() {
@@ -279,7 +294,6 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
           }
           lastByte = Date.now();
           parts.push(r.value);
-          if (name in got) { got[name] += r.value.length; reportProgress(); }
           return step();
         }, function (err) {
           if (stallTimer) clearInterval(stallTimer);
@@ -296,17 +310,12 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
         ? cache.match(url).catch(function () { return null; })
         : Promise.resolve(null);
       return fromCache.then(function (hit) {
-        if (hit) {
-          return hit.blob().then(function (b) {
-            if (name in got) { got[name] = SIZES[name]; reportProgress(); }
-            return b;
-          });
-        }
+        if (hit) return hit.blob();
         var attempt = 0;
         function tryFetch() {
           attempt++;
-          if (name in got) { got[name] = 0; reportProgress(); }
-          return fetchOnce(url, name).then(function (blob) {
+          return fetchOnce(url, name, attempt).then(function (blob) {
+            if (!blob || blob.size === 0) throw new Error(url + " empty");
             if (cache) {
               try {
                 cache.put(url, new Response(blob.slice(0), {
@@ -430,13 +439,13 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
       if (pill || !document.body) return;
       pill = document.createElement("div");
       pill.setAttribute("role", "status");
-      pill.textContent = "Loading lessons & exams…";
+      pill.textContent = "Lessons & exams loading in the background — your library is open.";
       pill.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);z-index:60;" +
         "bottom:max(84px,calc(env(safe-area-inset-bottom,0px) + 84px));background:#14532D;color:#fff;" +
         "font:700 13px Nunito,system-ui,sans-serif;padding:8px 14px;border-radius:999px;" +
-        "box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;white-space:nowrap";
+        "box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;text-align:center;max-width:92vw";
       document.body.appendChild(pill);
-    }, 3000);
+    }, 1200);
   }
   function hidePill() {
     if (pillTimer) { clearTimeout(pillTimer); pillTimer = null; }
@@ -477,6 +486,7 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
   }
   window.__reduogLoadPdf = function () { return loadPart("pdf"); };
   window.__reduogLoadStudy = function () { return loadPart("study"); };
+  window.__reduogLoadMock = function () { return loadPart("mock"); };
   /* ---- font: never blocks sign-in; skipped on 2G/save-data ---- */
   function loadFontLater() {
     if (slowNet) return;
@@ -504,17 +514,16 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
       }).catch(function () {});
     });
   }
-  /* Only truly offline gets a note — inside the opening view, never
-     an error screen — and it clears itself when connection returns.
-     Slow internet is never an error: progress just keeps moving. */
+  /* Only truly offline gets a note — in the skeleton's quiet pill,
+     never an error screen — and it clears itself when connection
+     returns. Slow internet is never an error and never a percent:
+     the library home is already on screen while parts arrive. */
   function noteOffline() {
     var el = document.getElementById("reduog-load-sub");
     if (!el) return;
-    if (navigator.onLine === false) {
-      el.textContent = "You are offline right now. Remedial UOG 2019 will open by itself when your internet comes back.";
-    } else {
-      el.textContent = "Your schedule, lessons and progress stay saved on this phone.";
-    }
+    el.textContent = navigator.onLine === false
+      ? "You are offline — your library opens by itself when internet returns."
+      : "Opening your library…";
   }
   try {
     window.addEventListener("offline", noteOffline);
@@ -554,10 +563,47 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
       partDone[name] = true;
     });
   }
-  function showLoading() {
+  function showSkeleton() {
     try {
-      document.documentElement.className += " reduog-booting";
+      if (document.documentElement.className.indexOf("reduog-booting") === -1) {
+        document.documentElement.className += " reduog-booting";
+      }
+      if (window.__reduogPaintSkeleton) window.__reduogPaintSkeleton();
       noteOffline();
+    } catch (e) {}
+  }
+  /* Head (update checker, scroll/nav helpers) is never needed to
+     open the app, so on the web it loads behind the already-open
+     app. The APK keeps the original order — local files cost no
+     download, and its native updater reads the version from head. */
+  function loadHeadInBackground() {
+    if (isApk || partDone.head) return;
+    loadPart("head").catch(function () {
+      setTimeout(loadHeadInBackground, 5000);
+    });
+  }
+  /* Remember name + stream for the next open's skeleton home, so it
+     paints personalised without parsing the whole saved database. */
+  function saveSkeletonHint() {
+    try {
+      var token = localStorage.getItem("study-app-token");
+      if (!token) return;
+      var db = JSON.parse(localStorage.getItem("reduog-db-v1") || "null");
+      if (!db || !db.sessions || !db.accounts) return;
+      var sess = db.sessions[token];
+      if (!sess) return;
+      for (var i = 0; i < db.accounts.length; i++) {
+        var a = db.accounts[i];
+        if (a.email === sess.email) {
+          localStorage.setItem("reduog-skeleton-v1", JSON.stringify({
+            name: (a.profile && a.profile.name) ||
+              (a.kyc && a.kyc.fullName) || "",
+            stream: (a.profile && a.profile.stream) ||
+              (a.kyc && a.kyc.stream) || ""
+          }));
+          return;
+        }
+      }
     } catch (e) {}
   }
   function boot() {
@@ -565,31 +611,29 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     booting = true;
     bootWanted = true;
     if (!window.__reduogHeavyAt) window.__reduogHeavyAt = Date.now();
-    /* Start every essential download in parallel, right now.
-       On 2G/3G one at a time instead, so the first usable part is
-       not split across four downloads on a thin link. */
-    var cssP, headP, backendP, coreP;
+    /* The skeleton home is already on screen. Behind it, only the
+       three parts the app needs to open download in parallel —
+       cache-first, so a repeat open usually downloads nothing.
+       Head, study, mock and pdf all come later, per screen. */
+    var cssP, backendP, coreP, seq;
     if (isApk) {
-      cssP = headP = backendP = coreP = Promise.resolve(null);
-    } else if (slowNet) {
-      cssP = downloadEssential("css").catch(function () { return null; });
-      headP = cssP.then(function () { return downloadEssential("head"); });
-      backendP = headP.then(function () { return downloadEssential("backend"); });
-      coreP = backendP.then(function () { return downloadEssential("core"); });
+      cssP = Promise.resolve(null);
+      seq = runEssential("head", null)
+        .then(waitBody)
+        .then(function () { return runEssential("backend", null); })
+        .then(function () { return runEssential("core", null); });
     } else {
       cssP = downloadEssential("css").catch(function () { return null; });
-      headP = downloadEssential("head");
       backendP = downloadEssential("backend");
       coreP = downloadEssential("core");
+      /* Execute backend (needs body), then core. Downloads above
+         already run in parallel; only execution waits its turn. */
+      seq = waitBody()
+        .then(function () { return backendP; })
+        .then(function (b) { return runEssential("backend", b); })
+        .then(function () { return coreP; })
+        .then(function (b) { return runEssential("core", b); });
     }
-    /* Execute in the original order: head, backend (needs body),
-       core. Downloads above already run; only execution waits. */
-    var seq = headP.then(function (b) { return runEssential("head", b); })
-      .then(waitBody)
-      .then(function () { return backendP; })
-      .then(function (b) { return runEssential("backend", b); })
-      .then(function () { return coreP; })
-      .then(function (b) { return runEssential("core", b); });
     var cssSeq = cssP.then(function (b) {
       return b ? runEssential("css", b) : null;
     }).catch(function () {});
@@ -600,13 +644,38 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
       var root = document.querySelector("[data-generated-space-root]");
       if (root) root.innerHTML = "";
       window.__reduogRender();
-      var loading = document.getElementById("sh-loading");
-      if (loading && loading.parentNode) loading.parentNode.removeChild(loading);
+      /* Keep the skeleton home up until the app has actually
+         painted its first screen — removing it in the same frame
+         as render would flash a blank page on a slow phone. */
+      var bootEl = document.getElementById("sh-boot");
+      var paintTries = 0;
+      (function removeSkeletonWhenPainted() {
+        paintTries++;
+        var painted = root && root.children && root.children.length > 0 &&
+          (root.textContent || "").trim().length > 0;
+        if (painted || paintTries > 300) {
+          if (bootEl && bootEl.parentNode) bootEl.parentNode.removeChild(bootEl);
+          try {
+            document.documentElement.className =
+              document.documentElement.className.replace(/\s*reduog-booting/g, "");
+          } catch (e) {}
+          return;
+        }
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(removeSkeletonWhenPainted);
+        } else {
+          setTimeout(removeSkeletonWhenPainted, 50);
+        }
+      })();
+      /* App is open: everything else arrives quietly behind it. */
+      loadHeadInBackground();
       loadFontLater();
       cleanOldCache();
-      var idle = window.requestIdleCallback ||
-        function (fn) { return setTimeout(fn, 600); };
-      idle(watchSignIn, { timeout: 2000 });
+      saveSkeletonHint();
+      /* Lessons/exams start downloading in the background right
+         away (cache-first), so tapping Study or Exams never waits
+         on a download screen; screens update in place when ready. */
+      watchSignIn();
     }).catch(function () {
       booting = false;
       if (rendered) return;
@@ -615,8 +684,9 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     });
   }
   /* The shell calls this after a successful sign-in / sign-up (and
-     for the admin, whose sign-in stays in the full app). */
-  window.__reduogLoadApp = function () { showLoading(); boot(); };
+     for the admin, whose sign-in stays in the full app). The
+     skeleton home shows at once; the app swaps in when ready. */
+  window.__reduogLoadApp = function () { showSkeleton(); boot(); };
   window.__reduogRetryLoad = boot;
   /* Fast connection only: quietly warm the cache while the student
      is on the shell, so sign-in opens the app at once. Never on
@@ -625,7 +695,7 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
   window.__reduogPrefetchApp = function () {
     if (isApk || slowNet || bootWanted) return;
     if (!conn || conn.effectiveType !== "4g") return;
-    var names = ["css", "head", "backend", "core"];
+    var names = ["css", "backend", "core", "head"];
     var i = 0;
     (function next() {
       if (bootWanted || i >= names.length) return;
@@ -633,14 +703,14 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     })();
   };
   /* Returning signed-in student, admin session, reset link, APK:
-     open the full app at once (cache-first / local files). A fresh
+     skeleton home at once, app parts cache-first behind it. A fresh
      signed-out open waits on the shell — no heavy download. */
   var q = "";
   try { q = window.location.search || ""; } catch (e) {}
   var authParam = /[?&]auth=(signin|forgot)(&|=|$)/.test(q);
   var resetMode = /[?&](mode=resetPassword|oobCode=|reset=)/.test(q);
   if (isApk || resetMode || (signedIn() && !authParam)) {
-    showLoading();
+    showSkeleton();
     boot();
   }
 })();
@@ -707,12 +777,146 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
   </form>
 </main>
 </div>
-<div id="sh-loading" role="status" aria-live="polite">
-  <div class="sh-spin" aria-hidden="true"></div>
-  <p class="sh-load-title">Opening Remedial UOG 2019<span id="reduog-load-pct"></span></p>
-  <div class="sh-bar" aria-hidden="true"><i id="reduog-load-bar"></i></div>
-  <p class="sh-load-sub" id="reduog-load-sub">Your schedule, lessons and progress stay saved on this phone.</p>
+<div id="sh-boot">
+  <div class="sk-wrap" aria-hidden="true">
+    <div class="sh-brand">
+      <span class="sh-logo"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 4 2.5 8.6 12 13.2l7.6-3.7V15h2V8.6L12 4Z" fill="#fff"/><path d="M6 11.4v3.9c0 1.7 2.7 3.2 6 3.2s6-1.5 6-3.2v-3.9l-6 2.9-6-2.9Z" fill="#fff"/></svg></span>
+      <span><span class="sh-name">Remedial UOG <b>2019</b></span><br />
+      <span class="sh-sub">University of Gondar remedial study</span></span>
+      <span class="sk-stream" id="sk-stream" style="display:none"></span>
+    </div>
+    <p class="sk-hi" id="sk-hi">Welcome back</p>
+    <p class="sk-sub" id="sk-sub">Your library</p>
+    <div class="sk-grid" id="sk-grid">
+      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
+      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
+      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
+      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
+    </div>
+    <div class="sk-cont"><b>Continue studying</b><span>Your schedule, lessons and progress stay saved on this phone.</span></div>
+  </div>
+  <div class="sk-pill" role="status" aria-live="polite"><span class="sk-dot" aria-hidden="true"></span><span id="reduog-load-sub">Opening your library…</span></div>
+  <nav class="sk-nav" aria-hidden="true">
+    <span><i>▦</i>Library</span><span><i>▶</i>Study</span><span><i>✎</i>Exams</span><span><i>🗓</i>Planner</span><span><i>◉</i>Progress</span>
+  </nav>
 </div>
+<script>
+/* Paint the skeleton home from the account saved on this phone:
+   greeting, stream and that stream's real subjects. Runs inline
+   right after the skeleton markup, so the home is personalised
+   before first paint; the loader re-runs it after a fresh sign-in.
+   No network, no percent — the app swaps in behind the quiet pill
+   when its parts are ready. */
+(function () {
+  var SUBJECTS = {
+    social: [
+      ["Mathematics", "ሂሳብ", "∑", "#3B4FD8"],
+      ["English", "እንግሊዝኛ", "Aa", "#F5A623"],
+      ["History", "ታሪክ", "🏛", "#B45309"],
+      ["Geography", "ጂኦግራፊ", "🌍", "#0E7490"]
+    ],
+    natural: [
+      ["Mathematics", "ሂሳብ", "∑", "#3B4FD8"],
+      ["Physics", "ፊዚክስ", "⚛", "#7C3AED"],
+      ["Biology", "ባዮሎጂ", "🧬", "#2EAF6E"],
+      ["Chemistry", "ኬሚስትሪ", "⚗", "#E05252"],
+      ["English", "እንግሊዝኛ", "Aa", "#F5A623"]
+    ]
+  };
+  function hintFromDb() {
+    try {
+      var token = localStorage.getItem("study-app-token");
+      if (!token) return null;
+      var db = JSON.parse(localStorage.getItem("reduog-db-v1") || "null");
+      if (!db || !db.sessions || !db.accounts) return null;
+      var sess = db.sessions[token];
+      if (!sess) return null;
+      for (var i = 0; i < db.accounts.length; i++) {
+        var a = db.accounts[i];
+        if (a.email === sess.email) {
+          var hint = {
+            name: (a.profile && a.profile.name) ||
+              (a.kyc && a.kyc.fullName) || "",
+            stream: (a.profile && a.profile.stream) ||
+              (a.kyc && a.kyc.stream) || ""
+          };
+          try {
+            localStorage.setItem("reduog-skeleton-v1", JSON.stringify(hint));
+          } catch (e) {}
+          return hint;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function paint() {
+    try {
+      var hi = document.getElementById("sk-hi");
+      var sub = document.getElementById("sk-sub");
+      var grid = document.getElementById("sk-grid");
+      var streamEl = document.getElementById("sk-stream");
+      if (!hi || !sub || !grid) return;
+      var q = window.location.search || "";
+      var reset = /[?&](mode=resetPassword|oobCode=|reset=)/.test(q);
+      var token = null, admin = null;
+      try {
+        token = localStorage.getItem("study-app-token");
+        admin = localStorage.getItem("reduog-admin-firebase-session");
+      } catch (e) {}
+      if (reset && !token) {
+        hi.textContent = "Remedial UOG 2019";
+        sub.textContent = "Opening your password reset…";
+        return;
+      }
+      if (admin && !token) {
+        hi.textContent = "Welcome back, Admin";
+        sub.textContent = "Opening the admin panel…";
+        return;
+      }
+      var hint = null;
+      try {
+        hint = JSON.parse(localStorage.getItem("reduog-skeleton-v1") || "null");
+      } catch (e) {}
+      if (!hint || (!hint.name && !hint.stream)) hint = hintFromDb();
+      var hour = new Date().getHours();
+      var greet = hour < 12 ? "Good morning"
+        : hour < 18 ? "Good afternoon" : "Good evening";
+      var first = hint && hint.name
+        ? String(hint.name).trim().split(/\s+/)[0] : "";
+      hi.textContent = first ? greet + ", " + first : "Welcome back";
+      var stream = hint && SUBJECTS[hint.stream] ? hint.stream : "";
+      sub.textContent = "Your library — tap a subject when it opens.";
+      if (streamEl) {
+        streamEl.textContent = stream === "social" ? "🌍 Social Science"
+          : stream === "natural" ? "🔬 Natural Science" : "";
+        streamEl.style.display = stream ? "" : "none";
+      }
+      if (!stream) return; /* unknown stream: keep shimmer cards */
+      grid.innerHTML = "";
+      SUBJECTS[stream].forEach(function (s) {
+        var card = document.createElement("div");
+        card.className = "sk-card";
+        var ic = document.createElement("div");
+        ic.className = "sk-ic";
+        ic.style.background = s[3];
+        ic.textContent = s[2];
+        var name = document.createElement("div");
+        name.className = "sk-name";
+        name.textContent = s[0];
+        var am = document.createElement("div");
+        am.className = "sk-am";
+        am.textContent = s[1];
+        card.appendChild(ic);
+        card.appendChild(name);
+        card.appendChild(am);
+        grid.appendChild(card);
+      });
+    } catch (e) {}
+  }
+  window.__reduogPaintSkeleton = paint;
+  paint();
+})();
+</script>
 <script>
 /* Sign-in shell logic. Same accounts, same on-device database
    (reduog-db-v1), same session token and Firebase session the full
@@ -900,6 +1104,16 @@ body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-app
     db.sessions[token] = { email: a.email, exp: Date.now() + TTL };
     saveDb(db);
     try { localStorage.setItem("study-app-token", token); } catch (e) {}
+    /* Skeleton home paints this account's name/stream/subjects at
+       once while the app parts load quietly behind it. */
+    try {
+      localStorage.setItem("reduog-skeleton-v1", JSON.stringify({
+        name: (a.profile && a.profile.name) ||
+          (a.kyc && a.kyc.fullName) || "",
+        stream: (a.profile && a.profile.stream) ||
+          (a.kyc && a.kyc.stream) || ""
+      }));
+    } catch (e) {}
     if (window.__reduogLoadApp) window.__reduogLoadApp();
   }
 
