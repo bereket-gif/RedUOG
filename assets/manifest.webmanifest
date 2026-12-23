@@ -1,0 +1,13 @@
+{
+  "name": "Remedial UOG 2019",
+  "short_name": "RedUOG",
+  "description": "University of Gondar remedial study: library, week plan, lessons, exams and Buro AI tutor.",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#f7f8f5",
+  "theme_color": "#083F2D",
+  "icons": [
+    { "src": "icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}
