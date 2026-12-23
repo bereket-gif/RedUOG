@@ -1,0 +1,6058 @@
+/* Remedial UOG 2019 — branded password-reset landing.
+   The reset email link opens this page directly (custom action URL:
+   https://bereket-gif.github.io/RedUOG/ + mode=resetPassword&oobCode=…).
+   Verify the code, set a new 6-number password here, then go straight
+   to Sign in. The long one-time code is cleaned out of the address bar
+   (kept in history state, so a refresh in this tab still works).
+   Also handles ?auth=signin / ?auth=forgot by opening that tab signed out. */
+(function () {
+  var SITE = "https://bereket-gif.github.io/RedUOG/";
+  var params;
+  try { params = new URLSearchParams(window.location.search); } catch (e) { return; }
+
+  var authTab = params.get("auth");
+  if ((authTab === "signin" || authTab === "forgot") && params.get("mode") !== "resetPassword") {
+    try {
+      localStorage.removeItem("study-app-token");
+      localStorage.removeItem("study-app-firebase-session");
+      localStorage.setItem("reduog-auth-mode-v1", authTab);
+    } catch (e) {}
+    try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
+    return;
+  }
+
+  var oobCode = params.get("oobCode") || params.get("r") || "";
+  if (!oobCode && params.get("reset") && params.get("reset").length > 8) oobCode = params.get("reset");
+  var apiKey = params.get("apiKey") || "AIzaSyDznyeIrFs5gqvtOx8uDR0qQBKJjhkUdgo";
+  if (!oobCode && params.has("reset")) {
+    try {
+      var saved = history.state && history.state.reduogReset;
+      if (saved) { oobCode = saved.code || ""; apiKey = saved.apiKey || apiKey; }
+    } catch (e) {}
+  }
+  if (params.get("mode") !== "resetPassword" && !oobCode) return;
+  if (!oobCode) return;
+
+  var continueUrl = params.get("continueUrl") || "";
+  var signinUrl = /^https:\/\/bereket-gif\.github\.io\/RedUOG\//.test(continueUrl) ? continueUrl : SITE + "?auth=signin";
+  if (signinUrl.indexOf("auth=signin") === -1) signinUrl += (signinUrl.indexOf("?") === -1 ? "?" : "&") + "auth=signin";
+  var forgotUrl = SITE + "?auth=forgot";
+
+  /* Clean, easy address bar: …/RedUOG/?reset  (code stays in history state) */
+  try {
+    history.replaceState(
+      { reduogReset: { code: oobCode, apiKey: apiKey } },
+      "",
+      window.location.pathname + "?reset"
+    );
+  } catch (e) {}
+  document.title = "Set a new password · Remedial UOG 2019";
+
+  var css = [
+    "#reduog-reset{position:fixed;inset:0;z-index:9999;overflow-y:auto;background:#EDF2EE;color:#1C2B23;",
+    "font-family:Nunito,system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}",
+    "#reduog-reset *{box-sizing:border-box}",
+    "#reduog-reset .band{background:#0B4A35;color:#fff;padding:calc(22px + env(safe-area-inset-top,0px)) 20px 64px}",
+    "#reduog-reset .band-in{max-width:560px;margin:0 auto}",
+    "#reduog-reset .brand{display:flex;align-items:center;gap:12px}",
+    "#reduog-reset .logo{width:52px;height:52px;flex:0 0 52px;border-radius:16px;background:#E8A33D;",
+    "display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(0,0,0,.25)}",
+    "#reduog-reset .brand-name{font-size:22px;font-weight:900;line-height:1.15}",
+    "#reduog-reset .brand-name b{color:#F2C063}",
+    "#reduog-reset .brand-sub{font-size:13.5px;font-weight:700;color:#BFE3D2;margin-top:2px}",
+    "#reduog-reset .wrap{max-width:560px;margin:-44px auto 0;padding:0 16px calc(40px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}",
+    "#reduog-reset .card{background:#fff;border-radius:28px;padding:26px 22px 24px;",
+    "box-shadow:0 18px 44px rgba(11,74,53,.18);border:1px solid #DFE8E1}",
+    "#reduog-reset .steps{display:flex;align-items:center;gap:6px;margin:0 0 22px}",
+    "#reduog-reset .step{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:900;color:#8AA396;white-space:nowrap}",
+    "#reduog-reset .step .dot{width:26px;height:26px;flex:0 0 26px;border-radius:50%;background:#EDF2EE;color:#8AA396;",
+    "display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900}",
+    "#reduog-reset .step.done{color:#0E5A41}",
+    "#reduog-reset .step.done .dot{background:#0E5A41;color:#fff}",
+    "#reduog-reset .step.now{color:#1C2B23}",
+    "#reduog-reset .step.now .dot{background:#E8A33D;color:#1C1503;box-shadow:0 0 0 4px #FBEED3}",
+    "#reduog-reset .step-line{flex:1;height:3px;border-radius:3px;background:#DFE8E1;min-width:10px}",
+    "#reduog-reset .step-line.done{background:#0E5A41}",
+    "#reduog-reset h1{font-size:29px;line-height:1.18;font-weight:900;margin:0 0 8px;letter-spacing:-.01em}",
+    "#reduog-reset p{font-size:16px;line-height:1.55;color:#5F7268;margin:0 0 14px}",
+    "#reduog-reset .email-chip{display:flex;align-items:center;gap:9px;background:#E9F2EC;border:1px solid #CFE4D6;",
+    "border-radius:14px;padding:11px 14px;font-weight:900;color:#0B4A35;font-size:15px;word-break:break-all;margin:0 0 6px}",
+    "#reduog-reset .field-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 8px}",
+    "#reduog-reset label{font-weight:900;font-size:15.5px}",
+    "#reduog-reset .show-btn{border:0;background:none;font-family:inherit;font-weight:900;font-size:14px;",
+    "color:#0E5A41;cursor:pointer;padding:6px 4px;min-height:36px;text-decoration:underline;text-underline-offset:3px}",
+    "#reduog-reset .pin{display:flex;gap:8px}",
+    "#reduog-reset .pin input{flex:1;min-width:0;width:100%;height:60px;text-align:center;font-family:inherit;",
+    "font-size:26px;font-weight:900;color:#1C2B23;background:#F7F8F5;border:2px solid #DFE8E1;border-radius:16px;padding:0}",
+    "#reduog-reset .pin input:focus{outline:none;border-color:#0E5A41;background:#fff;box-shadow:0 0 0 4px #BFE3D2}",
+    "#reduog-reset .pin.good input{border-color:#2E9E63;background:#F0FAF3}",
+    "#reduog-reset .pin.bad input{border-color:#E0655F;background:#FDF1F0}",
+    "#reduog-reset .hint{font-size:14px;font-weight:700;line-height:1.45;margin:10px 0 0;color:#5F7268}",
+    "#reduog-reset .hint.good{color:#177245}",
+    "#reduog-reset .hint.bad{color:#B3261E}",
+    "#reduog-reset .hint.warn{color:#8A5A00}",
+    "#reduog-reset .btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;border:0;",
+    "border-radius:18px;background:#0E5A41;color:#fff;padding:17px 16px;font-size:17.5px;font-weight:900;",
+    "font-family:inherit;cursor:pointer;margin-top:24px;text-align:center;text-decoration:none;min-height:58px;",
+    "box-shadow:0 10px 22px rgba(14,90,65,.28)}",
+    "#reduog-reset .btn:active{transform:translateY(1px)}",
+    "#reduog-reset .btn:disabled{opacity:.45;cursor:default;box-shadow:none;transform:none}",
+    "#reduog-reset .btn.ghost{background:#fff;color:#0E5A41;border:2px solid #CFE4D6;box-shadow:none;margin-top:12px}",
+    "#reduog-reset .msg{border-radius:16px;padding:14px 16px;font-weight:800;line-height:1.5;margin-top:18px;font-size:15px}",
+    "#reduog-reset .msg.err{background:#FDE8E8;color:#7F1D1D}",
+    "#reduog-reset .note{display:flex;gap:9px;align-items:flex-start;margin-top:20px;font-size:13.5px;",
+    "font-weight:700;line-height:1.5;color:#8AA396}",
+    "#reduog-reset .note svg{flex:0 0 17px;margin-top:1px}",
+    "#reduog-reset .foot{text-align:center;font-size:13px;font-weight:800;color:#8AA396;margin:20px 8px 0;line-height:1.5}",
+    "#reduog-reset .center{text-align:center;padding:14px 0 4px}",
+    "#reduog-reset .big-icon{width:84px;height:84px;margin:0 auto 18px;border-radius:50%;",
+    "display:flex;align-items:center;justify-content:center}",
+    "#reduog-reset .big-icon.ok{background:#E5F6EE;color:#177245}",
+    "#reduog-reset .big-icon.bad{background:#FDE8E8;color:#B3261E}",
+    "#reduog-reset .big-icon.wait{background:#E9F2EC;color:#0E5A41}",
+    "#reduog-reset .spin{width:40px;height:40px;border-radius:50%;border:5px solid #BFE3D2;",
+    "border-top-color:#0E5A41;animation:reduog-spin .8s linear infinite}",
+    "@keyframes reduog-spin{to{transform:rotate(360deg)}}",
+    "#reduog-reset .pop{animation:reduog-pop .45s cubic-bezier(.2,1.6,.4,1)}",
+    "@keyframes reduog-pop{from{transform:scale(.5);opacity:0}to{transform:scale(1);opacity:1}}",
+    "@media (max-width:520px){#reduog-reset .step:not(.now) .step-label{display:none}}",
+    "@media (max-width:380px){#reduog-reset .card{padding:22px 16px 20px}",
+    "#reduog-reset .pin{gap:6px}#reduog-reset .pin input{height:54px;font-size:23px;border-radius:13px}",
+    "#reduog-reset h1{font-size:26px}#reduog-reset .step{font-size:11.5px}}",
+    "@media (prefers-reduced-motion:reduce){#reduog-reset .spin{animation-duration:2.4s}",
+    "#reduog-reset .pop{animation:none}#reduog-reset .btn:active{transform:none}}"
+  ].join("");
+  var style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  var capSvg =
+    '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M12 4 2.5 8.6 12 13.2l7.6-3.7V15h2V8.6L12 4Z" fill="#0B4A35"/>' +
+    '<path d="M6 11.4v3.9c0 1.7 2.7 3.2 6 3.2s6-1.5 6-3.2v-3.9l-6 2.9-6-2.9Z" fill="#0B4A35"/></svg>';
+  var lockSvg =
+    '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="#8AA396"/>' +
+    '<path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="#8AA396" stroke-width="2.4" fill="none"/></svg>';
+  var mailSvg =
+    '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="flex:0 0 19px">' +
+    '<rect x="3" y="5.5" width="18" height="13" rx="2.5" fill="#0E5A41"/>' +
+    '<path d="m4.5 7.5 7.5 5.6 7.5-5.6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+  var checkSvg =
+    '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="m4.5 12.5 5 5 10-11" stroke="currentColor" stroke-width="3.2" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var alertSvg =
+    '<svg width="42" height="42" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M12 4 2.8 20h18.4L12 4Z" fill="currentColor" opacity=".18"/>' +
+    '<path d="M12 9.5V15" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>' +
+    '<circle cx="12" cy="17.6" r="1.7" fill="currentColor"/></svg>';
+
+  function steps(now) {
+    var labels = ["Link opened", "New password", "Sign in"];
+    var html = '<div class="steps" aria-label="Progress">';
+    for (var i = 0; i < 3; i++) {
+      var n = i + 1;
+      var cls = n < now ? "done" : n === now ? "now" : "";
+      var mark = n < now ? "✓" : String(n);
+      if (i > 0) html += '<span class="step-line' + (n <= now ? " done" : "") + '"></span>';
+      html += '<span class="step ' + cls + '"><span class="dot">' + mark + '</span><span class="step-label">' + labels[i] + "</span></span>";
+    }
+    return html + "</div>";
+  }
+
+  var root = document.createElement("div");
+  root.id = "reduog-reset";
+  root.setAttribute("role", "main");
+  root.innerHTML =
+    '<div class="band"><div class="band-in"><div class="brand">' +
+    '<span class="logo" aria-hidden="true">' + capSvg + "</span>" +
+    '<span><span class="brand-name">Remedial UOG <b>2019</b></span>' +
+    '<span class="brand-sub" style="display:block">University of Gondar remedial study</span></span>' +
+    "</div></div></div>" +
+    '<div class="wrap"><div class="card" id="reduog-reset-card"></div>' +
+    '<p class="foot">Remedial UOG 2019 · Library · Lessons · Exams · Buro AI tutor</p></div>';
+  document.body.appendChild(root);
+  var card = root.querySelector("#reduog-reset-card");
+
+  function esc(t) {
+    return String(t).replace(/[&<>\"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function goSignin() { window.location.replace(signinUrl); }
+  function goForgot() { window.location.replace(forgotUrl); }
+
+  function showChecking() {
+    card.innerHTML =
+      steps(2) +
+      '<div class="center"><div class="big-icon wait"><span class="spin" aria-hidden="true"></span></div>' +
+      "<h1>Checking your link…</h1>" +
+      "<p>One moment — we are making sure this reset link is still good.</p></div>";
+  }
+  function showInvalid() {
+    card.innerHTML =
+      steps(2) +
+      '<div class="center"><div class="big-icon bad">' + alertSvg + "</div>" +
+      "<h1>This link is not valid anymore</h1>" +
+      "<p>Reset links work only once and they expire after a while. " +
+      "Ask for a fresh link with your Gmail and use the newest email.</p></div>" +
+      '<button type="button" class="btn" id="reduog-reset-again">Request a new link</button>' +
+      '<button type="button" class="btn ghost" id="reduog-reset-go">Go to Sign in</button>';
+    card.querySelector("#reduog-reset-again").addEventListener("click", goForgot);
+    card.querySelector("#reduog-reset-go").addEventListener("click", goSignin);
+  }
+  function showNetworkError() {
+    card.innerHTML =
+      steps(2) +
+      '<div class="center"><div class="big-icon bad">' + alertSvg + "</div>" +
+      "<h1>We could not check your link</h1>" +
+      "<p>Your connection may have dropped. Check it, then try again — " +
+      "your link is still in this tab.</p></div>" +
+      '<button type="button" class="btn" id="reduog-reset-retry">Try again</button>' +
+      '<button type="button" class="btn ghost" id="reduog-reset-go">Go to Sign in</button>';
+    card.querySelector("#reduog-reset-retry").addEventListener("click", verify);
+    card.querySelector("#reduog-reset-go").addEventListener("click", goSignin);
+  }
+
+  function callReset(payload) {
+    return fetch(
+      "https://identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=" + encodeURIComponent(apiKey),
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }
+    ).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: res.ok, data: data };
+      });
+    });
+  }
+
+  function pinRow(name, label) {
+    var inputs = "";
+    for (var i = 0; i < 6; i++) {
+      inputs +=
+        '<input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="1" ' +
+        'autocomplete="off" aria-label="' + label + ", number " + (i + 1) + ' of 6">';
+    }
+    return '<div class="pin" id="reduog-pin-' + name + '">' + inputs + "</div>";
+  }
+
+  function wirePin(container, onChange) {
+    var boxes = Array.prototype.slice.call(container.querySelectorAll("input"));
+    boxes.forEach(function (box, i) {
+      box.addEventListener("input", function () {
+        box.value = box.value.replace(/\D/g, "").slice(-1);
+        if (box.value && i < 5) boxes[i + 1].focus();
+        onChange();
+      });
+      box.addEventListener("keydown", function (e) {
+        if (e.key === "Backspace" && !box.value && i > 0) {
+          boxes[i - 1].focus();
+          boxes[i - 1].value = "";
+          onChange();
+          e.preventDefault();
+        } else if (e.key === "ArrowLeft" && i > 0) boxes[i - 1].focus();
+        else if (e.key === "ArrowRight" && i < 5) boxes[i + 1].focus();
+      });
+      box.addEventListener("paste", function (e) {
+        e.preventDefault();
+        var text = "";
+        try { text = (e.clipboardData || window.clipboardData).getData("text"); } catch (err) {}
+        var digits = String(text || "").replace(/\D/g, "").slice(0, 6);
+        digits.split("").forEach(function (d, j) { if (boxes[j]) boxes[j].value = d; });
+        var next = Math.min(digits.length, 5);
+        boxes[next].focus();
+        onChange();
+      });
+      box.addEventListener("focus", function () { box.select(); });
+    });
+    return {
+      value: function () { return boxes.map(function (b) { return b.value; }).join(""); },
+      focus: function () { boxes[0].focus(); },
+      setType: function (t) { boxes.forEach(function (b) { b.type = t; }); }
+    };
+  }
+
+  function showForm(email) {
+    card.innerHTML =
+      steps(2) +
+      "<h1>Set a new password</h1>" +
+      "<p>Almost done. Choose a new password of exactly <b>6 numbers</b> for this account:</p>" +
+      '<div class="email-chip">' + mailSvg + "<span>" + esc(email) + "</span></div>" +
+      '<div class="field-head"><label id="reduog-label-new">New password</label>' +
+      '<button type="button" class="show-btn" id="reduog-show" aria-pressed="false">Show numbers</button></div>' +
+      pinRow("new", "New password") +
+      '<p class="hint" id="reduog-hint-new">6 numbers only — like a PIN you will remember.</p>' +
+      '<div class="field-head"><label id="reduog-label-confirm">Write it again</label></div>' +
+      pinRow("confirm", "Confirm new password") +
+      '<p class="hint" id="reduog-hint-confirm" aria-live="polite"></p>' +
+      '<div id="reduog-reset-msg"></div>' +
+      '<button type="button" class="btn" id="reduog-reset-save" disabled>Save new password</button>' +
+      '<div class="note">' + lockSvg +
+      "<span>Only you can use this link, and it works once. " +
+      "After saving, we take you straight to Sign in.</span></div>";
+
+    var newPinEl = card.querySelector("#reduog-pin-new");
+    var confirmPinEl = card.querySelector("#reduog-pin-confirm");
+    var hintNew = card.querySelector("#reduog-hint-new");
+    var hintConfirm = card.querySelector("#reduog-hint-confirm");
+    var msg = card.querySelector("#reduog-reset-msg");
+    var save = card.querySelector("#reduog-reset-save");
+    var showBtn = card.querySelector("#reduog-show");
+    var shown = false;
+
+    function refresh() {
+      var a = newPin.value();
+      var b = confirmPin.value();
+      var easy = /^(123456|654321|111111|000000|123123|112233)$/.test(a) ||
+        (/^(\d)\1{5}$/.test(a));
+      if (a.length === 6 && easy) {
+        hintNew.textContent = "That one is too easy to guess — choose numbers only you know.";
+        hintNew.className = "hint warn";
+      } else {
+        hintNew.textContent = a.length === 6
+          ? "Good — now write the same 6 numbers below."
+          : "6 numbers only — like a PIN you will remember. (" + a.length + "/6)";
+        hintNew.className = "hint";
+      }
+      newPinEl.className = "pin" + (a.length === 6 ? " good" : "");
+      if (b.length === 0) {
+        hintConfirm.textContent = "";
+        hintConfirm.className = "hint";
+        confirmPinEl.className = "pin";
+      } else if (a.length === 6 && b === a) {
+        hintConfirm.textContent = "✓ Passwords match.";
+        hintConfirm.className = "hint good";
+        confirmPinEl.className = "pin good";
+      } else if (b.length === 6) {
+        hintConfirm.textContent = "These do not match yet — check both rows.";
+        hintConfirm.className = "hint bad";
+        confirmPinEl.className = "pin bad";
+      } else {
+        hintConfirm.textContent = "(" + b.length + "/6)";
+        hintConfirm.className = "hint";
+        confirmPinEl.className = "pin";
+      }
+      save.disabled = !(a.length === 6 && b === a);
+    }
+
+    var newPin = wirePin(newPinEl, refresh);
+    var confirmPin = wirePin(confirmPinEl, refresh);
+    refresh();
+    newPin.focus();
+
+    showBtn.addEventListener("click", function () {
+      shown = !shown;
+      newPin.setType(shown ? "text" : "password");
+      confirmPin.setType(shown ? "text" : "password");
+      showBtn.textContent = shown ? "Hide numbers" : "Show numbers";
+      showBtn.setAttribute("aria-pressed", shown ? "true" : "false");
+    });
+
+    save.addEventListener("click", function () {
+      var pw = newPin.value();
+      if (!/^\d{6}$/.test(pw) || confirmPin.value() !== pw) { refresh(); return; }
+      msg.innerHTML = "";
+      save.disabled = true;
+      save.textContent = "Saving…";
+      callReset({ oobCode: oobCode, newPassword: pw }).then(function (r) {
+        if (!r.ok) {
+          save.disabled = false;
+          save.textContent = "Save new password";
+          var code = (r.data && r.data.error && r.data.error.message) || "";
+          if (/OOB_CODE|EXPIRED/.test(code)) { showInvalid(); return; }
+          msg.innerHTML =
+            '<div class="msg err" role="alert">Your password was not changed. ' +
+            "Check your connection and tap Save again.</div>";
+          return;
+        }
+        try {
+          localStorage.removeItem("study-app-token");
+          localStorage.removeItem("study-app-firebase-session");
+          localStorage.setItem("reduog-auth-mode-v1", "signin");
+        } catch (e) {}
+        var left = 3;
+        card.innerHTML =
+          steps(3) +
+          '<div class="center"><div class="big-icon ok pop">' + checkSvg + "</div>" +
+          "<h1>Password changed</h1>" +
+          "<p>Your new password is saved for <b>" + esc(email) + "</b>. " +
+          'Taking you to Sign in in <b id="reduog-count">3</b>… ' +
+          "sign in with your Gmail and your new 6 numbers.</p></div>" +
+          '<button type="button" class="btn" id="reduog-reset-go">Go to Sign in now</button>';
+        card.querySelector("#reduog-reset-go").addEventListener("click", goSignin);
+        var timer = setInterval(function () {
+          left -= 1;
+          var el = card.querySelector("#reduog-count");
+          if (el) el.textContent = String(Math.max(left, 0));
+          if (left <= 0) { clearInterval(timer); goSignin(); }
+        }, 1000);
+      }).catch(function () {
+        save.disabled = false;
+        save.textContent = "Save new password";
+        msg.innerHTML =
+          '<div class="msg err" role="alert">Could not reach the service. ' +
+          "Check your connection and tap Save again — your link is still good.</div>";
+      });
+    });
+  }
+
+  function verify() {
+    showChecking();
+    callReset({ oobCode: oobCode }).then(function (r) {
+      if (!r.ok || !r.data.email) { showInvalid(); return; }
+      showForm(r.data.email);
+    }).catch(showNetworkError);
+  }
+  verify();
+})();
+;
+// Remedial UOG 2019 — public (GitHub Pages) backend shim.
+// The app UI is the same as the Muse version; its server actions are
+// answered here in the browser. Sign-up/sign-in go through Firebase Auth
+// (study-app-a9146) and EVERYTHING (profile, progress, weak spots, Buro
+// chats, notes, mock exams, admin registry/files/overrides) syncs
+// permanently to Firestore under each account — see the cloud sync
+// module below. Every sign-up/sign-in also mirrors the account to
+// reduogRegistry/{uid}; the admin panel lists EVERY signed-up account
+// from Firestore (users/* + reduogRegistry/*), never only the accounts
+// created in this browser. That cross-account read needs the Firestore
+// rules that let admin@gmail.com read users/reduogRegistry (owner step
+// in the Firebase console); until they are published the admin panel
+// shows this device's accounts plus a banner saying so, and no data is
+// cleared. localStorage stays as the on-device copy. Buro is fully
+// online: every reply is generated live by a free public AI endpoint
+// from the browser (no key needed), with online research for study
+// questions — there is no local/canned tutor.
+(function () {
+  var DB_KEY = "reduog-db-v1";
+  var ADMIN_EMAIL = "admin@gmail.com";
+  // Permanent auto-unlock for this one Gmail only: every subject and
+  // unit in the account's own stream is unlocked on sign-up and on
+  // every existing-account sign-in/reopen/sync. It never adds the
+  // other stream, and no stale lock state can turn it back off.
+  var AUTO_UNLOCK_EMAIL = "kefyalewworeta01@gmail.com";
+  var AUTO_UNLOCK_AT = 4102444800000; // 2100-01-01: permanent stamp
+  function isAutoUnlockEmail(email) {
+    return String(email || "").trim().toLowerCase() === AUTO_UNLOCK_EMAIL;
+  }
+  function applyAutoUnlock(a) {
+    if (a && isAutoUnlockEmail(a.email)) {
+      a.unlockAll = true;
+      a.unlockAllAt = Math.max(a.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
+    return a;
+  }
+  function effectiveUnlockAll(a) {
+    return !!a && (isAutoUnlockEmail(a.email) || !!a.unlockAll);
+  }
+  function normalizeAutoUnlockDb(db) {
+    if (!db) return db;
+    (db.accounts || []).forEach(applyAutoUnlock);
+    var ov = db.adminOverrides && db.adminOverrides[AUTO_UNLOCK_EMAIL];
+    if (ov) {
+      ov.unlockAll = true;
+      ov.unlockAllAt = Math.max(ov.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
+    return db;
+  }
+  var ADMIN_SALT = "rUOG2019-admin-salt-v1";
+  var ADMIN_HASH = "343413e16ee8afa776a5b9b057237ad21344155677bfbdf01333a6a87c4cd084";
+  var BLOCKED = "Your account has been blocked. Please contact the Remedial UOG 2019 team.";
+  var TTL = 7 * 24 * 3600 * 1000;
+  var realFetch = window.fetch.bind(window);
+
+  var lastDbRaw = null;
+  function load() {
+    try {
+      var raw = localStorage.getItem(DB_KEY);
+      var db = JSON.parse(raw || "null");
+      if (db && db.accounts) { lastDbRaw = raw; return normalizeAutoUnlockDb(db); }
+    } catch (e) {}
+    return { accounts: [], sessions: {}, files: [], nextFileId: 1, announcements: [] };
+  }
+  function save(db) {
+    try {
+      // Never clear saved accounts: refuse to overwrite a stored db that
+      // has accounts (or unreadable saved data) with an empty one.
+      if (!db.accounts || db.accounts.length === 0) {
+        var raw0 = localStorage.getItem(DB_KEY);
+        if (raw0 && raw0.length > 2) {
+          var prev = null;
+          try { prev = JSON.parse(raw0); } catch (e) {}
+          if (!prev || (prev.accounts && prev.accounts.length > 0)) return;
+        }
+      }
+      var currentRaw = localStorage.getItem(DB_KEY);
+      // Another window (admin or student, same browser) saved while
+      // this copy was being changed: merge that exact fresh state in
+      // first — newest wins per account, lists unioned, session
+      // tombstones respected — so no window ever overwrites another
+      // window's lock/unlock, progress, profile or AD-seen change.
+      if (currentRaw && lastDbRaw && currentRaw !== lastDbRaw) {
+        try {
+          var fresh = JSON.parse(currentRaw);
+          if (fresh && fresh.accounts) mergeDbInto(db, fresh);
+        } catch (e) {}
+      }
+      pruneSessionTombstones(db);
+      normalizeAutoUnlockDb(db);
+      var raw = JSON.stringify(db);
+      if (raw === currentRaw) { lastDbRaw = raw; return; }
+      localStorage.setItem(DB_KEY, raw);
+      lastDbRaw = raw;
+      // Instant same-browser sync: every other window/tab refreshes
+      // from the shared copy at once (BroadcastChannel + storage).
+      broadcastLive("db", { hash: hashStr(raw) });
+    } catch (e) {}
+  }
+  function killSession(db, token) {
+    if (!token) return;
+    if (!db.sessionDeleted) db.sessionDeleted = {};
+    db.sessionDeleted[hashStr(String(token))] = Date.now();
+    if (db.sessions) delete db.sessions[token];
+  }
+  function killSessionsFor(db, email, exceptToken) {
+    email = String(email || "").toLowerCase();
+    Object.keys(db.sessions || {}).forEach(function (t) {
+      if (db.sessions[t].email === email && t !== exceptToken) killSession(db, t);
+    });
+  }
+  function pruneSessionTombstones(db) {
+    if (!db.sessionDeleted) return;
+    var cutoff = Date.now() - TTL;
+    Object.keys(db.sessionDeleted).forEach(function (k) {
+      if ((db.sessionDeleted[k] || 0) < cutoff) delete db.sessionDeleted[k];
+    });
+  }
+  function hex(buf) {
+    return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+  }
+  async function sha256(text) {
+    if (crypto && crypto.subtle) {
+      return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+    }
+    var h = 0; for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+    return "fallback" + h;
+  }
+  function rand(n) {
+    var a = new Uint8Array(n); crypto.getRandomValues(a); return hex(a.buffer);
+  }
+  function now() { return new Date().toISOString(); }
+  function find(db, email) {
+    email = String(email || "").trim().toLowerCase();
+    return db.accounts.find(function (a) { return a.email === email; }) || null;
+  }
+  // Stream comes automatically from the sign-up data: sign-up saves it
+  // in the registration (kyc.stream) and the profile, and both sync to
+  // Firebase. Login silently uses that stream and opens the Library at
+  // once with exactly the student's own subjects — it never blocks or
+  // errors on stream confirmation. An old/missing on-device stream is
+  // repaired silently in the background from Firebase (account doc,
+  // registry mirror, admin override) and the screen refreshes in place.
+  function validStream(v) { return v === "natural" || v === "social" ? v : ""; }
+  function confirmedStream(a) { return a ? validStream(a.kyc && a.kyc.stream) : ""; }
+  function effectiveStream(a) {
+    return confirmedStream(a) || validStream(a && a.profile && a.profile.stream) || "natural";
+  }
+  function accountOut(a) { return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: effectiveUnlockAll(a),
+    stream: effectiveStream(a), streamConfirmed: true }; }
+  function log(a, type, detail, subject, correct, durationSecs) {
+    a.activity.unshift({ type: type, detail: detail || "", subject: subject || "", correct: correct == null ? null : !!correct, durationSecs: durationSecs == null ? null : durationSecs, createdAt: now() });
+    a.activity = a.activity.slice(0, 300);
+    a.syncUpdatedAt = Date.now();
+  }
+  function defaultProfile(a) {
+    return {
+      name: (a.kyc && a.kyc.fullName) || a.email.split("@")[0] || "Student",
+      stream: effectiveStream(a), examYear: "2019", studyTime: "20:00",
+      morningReminder: true, sessionReminder: true, streakReminder: true,
+      language: "en", theme: "light", scheduleSubjects: [], scheduleDays: [],
+      scheduleEndTime: "", sessionMins: 120, scheduleTheme: "green", schedulePinnedUnit: "",
+      textSize: "normal", dailyGoal: 20
+    };
+  }
+  function newAccount(email, provider, role) {
+    return { email: email, provider: provider, role: role || "student", blocked: false,
+      unlockAll: isAutoUnlockEmail(email), unlockAllAt: isAutoUnlockEmail(email) ? AUTO_UNLOCK_AT : 0, createdAt: now(),
+      salt: "", hash: "", kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
+      syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0,
+      lastSeenAt: 0, onlineUntil: 0, announcementSeen: {} };
+  }
+  function ensureProfile(a) {
+    if (!a.profile && a.role !== "admin") a.profile = defaultProfile(a);
+    if (a.profile) {
+      // Profile carries the sign-up stream; a stale/conflicting value
+      // is repaired from registration. Only a truly missing stream
+      // falls back to the previous Natural default until the silent
+      // background repair restores the exact stream from Firebase.
+      var cs = confirmedStream(a);
+      if (cs) a.profile.stream = cs;
+      else if (!validStream(a.profile.stream)) a.profile.stream = "natural";
+    }
+  }
+  function startSession(db, a) {
+    var token = rand(32);
+    db.sessions[token] = { email: a.email, exp: Date.now() + TTL };
+    return token;
+  }
+  function requireAccount(db, token) {
+    var s = token && db.sessions[token];
+    if (token && db.sessionDeleted && db.sessionDeleted[hashStr(String(token))]) s = null;
+    if (!s || s.exp < Date.now()) { if (s) killSession(db, token); throw new Error("Please sign in again."); }
+    var a = find(db, s.email);
+    if (!a) throw new Error("Please sign in again.");
+    if (a.blocked && a.role !== "admin") throw new Error(BLOCKED);
+    return a;
+  }
+  function requireAdmin(db, token) {
+    var a = requireAccount(db, token);
+    if (a.role !== "admin" || a.email !== ADMIN_EMAIL) throw new Error("Admin access only.");
+    return a;
+  }
+  async function setPassword(a, password) {
+    a.salt = rand(16); a.hash = await sha256(a.salt + ":" + password); a.provider = "local";
+  }
+  function saveRegistration(a, args) {
+    var digits = String(args.phone || "").replace(/[\s()-]/g, "");
+    if (!/^\+?\d{9,15}$/.test(digits)) throw new Error("Enter a valid phone number, e.g. 0911 234 567.");
+    var old = a.kyc;
+    var stream = validStream(old && old.stream) || validStream(args.stream);
+    if (!stream) throw new Error("Choose your stream — Natural Science or Social Science.");
+    a.kyc = {
+      fullName: [args.firstName, args.secondName, args.lastName].join(" ").trim(),
+      phone: args.phone, school: (old && old.school) || "",
+      stream: stream, gender: (old && old.gender) || args.gender,
+      examYear: (old && old.examYear) || "2019", region: (old && old.region) || "", verified: true
+    };
+    ensureProfile(a);
+    if (a.profile) { a.profile.name = a.kyc.fullName; a.profile.stream = a.kyc.stream; }
+    a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
+  }
+  // Admin read-only views of a student's saved notes / Buro chats.
+  // Capped, plain-text copies only — admin can view, never edit, and
+  // these never travel back into the student's own notes/chats docs.
+  function adminNotesOut(notes) {
+    return (Array.isArray(notes) ? notes : [])
+      .filter(function (n) { return n && typeof n === "object" && !n.deletedAt; })
+      .slice(0, 100).map(function (n) {
+      if (!n || typeof n !== "object") return null;
+      return { id: n.id, title: String(n.title || ""), body: String(n.body || n.text || ""),
+        subject: n.subject || "", folder: n.folder || "", pinned: !!n.pinned,
+        color: n.color || "", createdAt: n.createdAt || "", updatedAt: n.updatedAt || "" };
+    }).filter(Boolean);
+  }
+  function adminChatsOut(chats) {
+    return (Array.isArray(chats) ? chats : []).slice(0, 30).map(function (ch) {
+      if (!ch || typeof ch !== "object") return null;
+      return { id: ch.id, title: String(ch.title || ""), subject: ch.subject || "",
+        unitTitle: ch.unitTitle || "", createdAt: ch.createdAt || "", updatedAt: ch.updatedAt || "",
+        messages: (Array.isArray(ch.messages) ? ch.messages : []).slice(-100).map(function (m) {
+          return { role: m && m.role === "user" ? "user" : "assistant",
+            content: String((m && m.content) || "") };
+        }) };
+    }).filter(Boolean);
+  }
+  function mergeSnapExtras(email, snap) {
+    if (!snap) return;
+    var hasMock = snap.mockHistory && snap.mockHistory.length;
+    var hasNotes = snap.notes && snap.notes.length;
+    var hasChats = snap.chats && snap.chats.length;
+    if (!hasMock && !hasNotes && !hasChats) return;
+    var extras = readExtras(email), changed = false;
+    if (hasMock) {
+      var mh = unionBy(extras.mockHistory, snap.mockHistory, function (x) {
+        return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+      }, 50);
+      if (JSON.stringify(mh) !== JSON.stringify(extras.mockHistory)) {
+        extras.mockHistory = mh; changed = true;
+      }
+    }
+    if (hasNotes) {
+      var mn = mergeById(extras.notes, snap.notes, null, 200);
+      if (JSON.stringify(mn) !== JSON.stringify(extras.notes)) {
+        extras.notes = mn; changed = true;
+      }
+    }
+    if (hasChats) {
+      var mc = mergeById(extras.chats, snap.chats, null, 60);
+      if (JSON.stringify(mc) !== JSON.stringify(extras.chats)) {
+        extras.chats = mc; changed = true;
+      }
+    }
+    if (changed) writeExtras(email, extras);
+  }
+  function userOut(a) {
+    ensureProfile(a);
+    var mh = lsJSON("reduog-mock-history-v1:" + a.email, []);
+    return { email: a.email, provider: a.provider, role: a.role, blocked: !!a.blocked, unlockAll: effectiveUnlockAll(a), createdAt: a.createdAt,
+      stream: confirmedStream(a), streamConfirmed: !!confirmedStream(a),
+      kyc: a.kyc, profile: a.profile, attempts: a.attempts.slice(0, 500), units: a.units,
+      sessions: a.sessions, activity: a.activity.slice(0, 100),
+      lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
+      syncUpdatedAt: a.syncUpdatedAt || 0,
+      announcementSeen: clone(a.announcementSeen || {}),
+      uidKnown: !!a.uid,
+      mockHistory: Array.isArray(mh) ? mh.slice(0, 50) : [],
+      notes: adminNotesOut(lsJSON("study-notes-" + a.email, [])),
+      chats: adminChatsOut(lsJSON("reduog-buro-chats-v1:" + a.email, [])) };
+  }
+
+
+  // ---- Permanent cloud sync (Firebase Firestore, study-app-a9146) ----
+  // Everything a student does is saved under their own Firebase account
+  // (users/{uid}/sync/*): profile/KYC/schedule/settings, lesson progress
+  // and unit locks, attempts (weak spots), study sessions, activity,
+  // Buro chat history, notes, mock exam history + in-progress exam.
+  // On sign-in (any phone/browser) cloud and local are merged — newer
+  // wins per part, lists are unioned, nothing local is ever lost — then
+  // changes keep syncing (debounced). Offline: local storage stays the
+  // fallback and sync resumes when the network returns.
+  // Admin: signing in as admin also signs into Firebase as
+  // admin@gmail.com. That Firebase account is created on the first
+  // admin sign-in, only after the local admin password check passes,
+  // so no console user-creation step is needed; if it already exists
+  // with a different password the owner resets it in the console.
+  // The admin registry (every student account/progress/
+  // activity the admin has seen), library files, blocks, edits,
+  // password resets and deletes are stored permanently under the admin
+  // account and merged back on any device. Students also mirror a
+  // registry copy to reduogRegistry/{uid} and read only their own admin
+  // override (reduogAdmin/overrides/{email}) plus public file metadata; those two paths activate as soon as the Firestore
+  // rules allow them (they are silently skipped while rules deny them),
+  // which is what lets admin see brand-new students from other phones
+  // and lets blocks/resets reach the student's own phone.
+  var FB_API_KEY = "AIzaSyDznyeIrFs5gqvtOx8uDR0qQBKJjhkUdgo";
+  var FB_PROJECT = "study-app-a9146";
+  var FB_SESSION_KEY = "study-app-firebase-session";
+  var ADMIN_FB_KEY = "reduog-admin-firebase-session";
+  var SYNC_META_PREFIX = "reduog-sync-meta-v1:";
+  var syncState = {};      // email -> {pulling:Promise, pulledAt:ms, pushedHash:""}
+  var pushTimers = {};
+  var adminSync = { pulledAt: 0, pulling: null, pushedHash: "" };
+  var overrideGeneration = 0;
+  // Last known admin-cloud state, for the admin banner + diagnostics.
+  var cloudStatus = { adminAuth: null, adminAuthError: "", registryReadable: null,
+    usersReadable: null, ownDocReadable: null, liveReadable: null, lastError: "",
+    failSince: 0, studentsFromCloud: 0, lastAdminPullAt: 0, lastOkAt: 0 };
+  try { window.__reduogCloud = cloudStatus; } catch (e) {}
+  // Cloud governor: the free Firestore quota is shared by every
+  // student + the admin panel, so polling must never burn it and a
+  // failure must never turn into a retry storm (that is what killed
+  // the live connection and raised the old "could not reach admin
+  // cloud" banner). One success clears the gate; quota (429) pauses
+  // polling minutes at a time, network/server failures seconds at a
+  // time, both doubling. Cached/on-device data keeps showing the
+  // whole time, and coming back online, refocusing the app or
+  // tapping the live chip probes again instantly.
+  var cloudGate = { pausedUntil: 0, failStreak: 0, quotaStreak: 0, lastFailAt: 0 };
+  try { window.__reduogCloudGate = cloudGate; } catch (e) {}
+  function cloudPaused() { return Date.now() < cloudGate.pausedUntil; }
+  function cloudProbeNow() { cloudGate.pausedUntil = 0; }
+  function cloudRetryDelay(base) {
+    return Math.max(base || 30000, cloudGate.pausedUntil - Date.now() + 1000);
+  }
+  function noteCloudOk() {
+    cloudStatus.lastOkAt = Date.now();
+    cloudGate.failStreak = 0;
+    cloudGate.quotaStreak = 0;
+    cloudGate.pausedUntil = 0;
+  }
+  function noteCloudFail(kind) {
+    // One outage fails several parallel reads at once; count it
+    // once, so a single flaky moment pauses seconds, not a minute.
+    if (Date.now() - cloudGate.lastFailAt < 1500) return;
+    cloudGate.lastFailAt = Date.now();
+    var delay;
+    if (kind === "quota") {
+      cloudStatus.lastError = "quota";
+      delay = Math.min(120000 * Math.pow(2, cloudGate.quotaStreak), 1800000);
+      cloudGate.quotaStreak++;
+    } else {
+      if (kind === "network" && cloudStatus.lastError !== "quota") {
+        cloudStatus.lastError = "network";
+      }
+      delay = Math.min(5000 * Math.pow(2, cloudGate.failStreak), 60000);
+      cloudGate.failStreak++;
+    }
+    delay = Math.round(delay * (0.85 + Math.random() * 0.3));
+    cloudGate.pausedUntil = Math.max(cloudGate.pausedUntil, Date.now() + delay);
+  }
+  function noteFsStatus(status) {
+    if (status >= 200 && status < 300 || status === 404) noteCloudOk();
+    else if (status === 429) noteCloudFail("quota");
+    else if (status >= 500) noteCloudFail("server");
+    // 401/403: server reached, access refused for that one path —
+    // neither proof the cloud is live nor a reason to pause it.
+  }
+  // Refresh the visible screen in place (same tab/view) once background
+  // data arrives — cloud merge or study/mock parts. Local data is shown
+  // immediately; exact merged data replaces it without a loading page.
+  try {
+    window.__reduogRefreshData = function () {
+      try {
+        var qc = window.__reduogQueryClient;
+        if (qc && qc.invalidateQueries) qc.invalidateQueries();
+      } catch (e) {}
+    };
+  } catch (e) {}
+  function refreshUi() {
+    // Invalidate the query cache DIRECTLY: core replaces
+    // window.__reduogRefreshData with a re-render-only counter (for
+    // study/mock parts landing), so calling that alone re-renders the
+    // OLD cached state — a live Unlock all / Lock back updated the
+    // saved account but the open screen kept showing the opposite
+    // lock state until a reload. Refetching getState/admin lists from
+    // the on-device copy makes the screen match the saved state at
+    // once: locked is locked, unlocked is unlocked, never mixed.
+    try {
+      var qc = window.__reduogQueryClient;
+      if (qc && qc.invalidateQueries) {
+        var r = qc.invalidateQueries();
+        if (r && r.catch) r.catch(function () {});
+      }
+    } catch (e) {}
+    try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
+  }
+  // ---- Live sync: every window, every browser, every moment ----
+  // Same browser: BroadcastChannel + storage events refresh every
+  // other window instantly when the shared DB or a student's extras
+  // (notes/chats/mock) change — admin panel and student account side
+  // by side, each with its own per-window session (see head script).
+  // Different browsers/APK: the leader window for each account runs
+  // a 2-second live check against Firebase (student: lock/AD/files +
+  // own admin override + own sync index; admin: changed student
+  // registry entries + presence + other-admin state) and broadcasts
+  // the merged result to its sibling windows. One leader per account
+  // per browser keeps the checks cheap; pushes debounce at 600ms
+  // (student) / 300ms (admin) so a change is in Firebase in about a
+  // second and on every other screen within about two.
+  var liveTabId = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  var liveChannel = null;
+  var liveRefreshTimer = null;
+  function broadcastLive(kind, detail) {
+    var msg = { kind: kind, tab: liveTabId, at: Date.now(), detail: detail || {} };
+    try { if (liveChannel) liveChannel.postMessage(msg); } catch (e) {}
+    try { localStorage.setItem("reduog-live-ping-v1", JSON.stringify(msg)); } catch (e) {}
+  }
+  function broadcastExtras(key, value) {
+    try {
+      window.dispatchEvent(new CustomEvent("reduog-live-extras",
+        { detail: { key: key, newValue: value == null ? null : String(value) } }));
+    } catch (e) {}
+    broadcastLive("extras", { key: key });
+  }
+  function refreshUiSoon() {
+    if (liveRefreshTimer) return;
+    liveRefreshTimer = setTimeout(function () {
+      liveRefreshTimer = null;
+      refreshUi();
+      try { updateAdminCloudBanner(); } catch (e) {}
+    }, 60);
+  }
+  function handleLiveMessage(msg) {
+    try {
+      if (!msg || msg.tab === liveTabId) return;
+      if (msg.kind !== "db" && msg.kind !== "extras") return;
+      // The shared copy already holds the exact new state; refetch
+      // this window's screens from it in place — no reload, and this
+      // window's own account/session is never touched.
+      var email = currentSessionEmail();
+      if (email && email !== ADMIN_EMAIL) {
+        var a = find(load(), email);
+        if (a) { try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {} }
+        checkLocalAnnouncements(email).catch(function () {});
+      }
+      refreshUiSoon();
+      try { apkForceEvaluate(); } catch (e) {}
+    } catch (e) {}
+  }
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      liveChannel = new BroadcastChannel("reduog-live-v1");
+      liveChannel.onmessage = function (ev) { handleLiveMessage(ev.data); };
+    }
+  } catch (e) {}
+  try {
+    window.addEventListener("storage", function (ev) {
+      try {
+        if (!ev.key) { refreshUiSoon(); return; }
+        if (ev.key === "reduog-live-ping-v1") {
+          handleLiveMessage(JSON.parse(ev.newValue || "null"));
+        } else if (ev.key === DB_KEY ||
+            ev.key.indexOf("reduog-buro-chats-v1:") === 0 ||
+            ev.key.indexOf("study-notes-") === 0 ||
+            ev.key.indexOf("reduog-mock-history-v1:") === 0 ||
+            ev.key.indexOf("reduog-mock-progress-v1:") === 0 ||
+            ev.key.indexOf("reduog-exams-ui-v1:") === 0) {
+          handleLiveMessage({ kind: ev.key === DB_KEY ? "db" : "extras", tab: "storage" });
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+  // One live-check leader per account per browser: sibling windows
+  // receive the leader's merged result by broadcast instead of each
+  // polling Firebase. The lease is short, so closing/hiding the
+  // leader hands over within seconds.
+  function liveLeader(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return false;
+    var key = "reduog-live-leader-v1:" + email;
+    try {
+      var cur = JSON.parse(localStorage.getItem(key) || "null");
+      var now = Date.now();
+      if (cur && cur.tab !== liveTabId && cur.exp > now) return false;
+      localStorage.setItem(key, JSON.stringify({ tab: liveTabId, exp: now + 3500 }));
+      var check = JSON.parse(localStorage.getItem(key) || "null");
+      return !!(check && check.tab === liveTabId);
+    } catch (e) { return true; }
+  }
+  function releaseLiveLeader(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return;
+    var key = "reduog-live-leader-v1:" + email;
+    try {
+      var cur = JSON.parse(localStorage.getItem(key) || "null");
+      if (cur && cur.tab === liveTabId) localStorage.removeItem(key);
+    } catch (e) {}
+  }
+  // Run cloud work after the current action has saved + returned, so
+  // sign-in / first paint never wait on Firebase or Firestore.
+  function background(fn) {
+    setTimeout(function () { Promise.resolve().then(fn).catch(function () {}); }, 0);
+  }
+  // Cloud sync after sign-in / refresh waits for a quiet moment so it
+  // never blocks the sign-in tap, the first library paint, or typing:
+  // Firebase/Firestore merge + push still run automatically, just after
+  // the real screen is already showing (and refresh it in place).
+  function backgroundIdle(fn) {
+    setTimeout(function () {
+      var idle = window.requestIdleCallback || function (cb) { return setTimeout(cb, 300); };
+      idle(function () { Promise.resolve().then(fn).catch(function () {}); }, { timeout: 2000 });
+    }, 800);
+  }
+  async function studentCloudAfterLogin(email, password, create) {
+    var sess = await withTimeout(fbEnsure(email, password, create, false), 9000);
+    if (sess) {
+      await withTimeout(ensureStudentSync(load(), email, true), 25000);
+      var afterPull = find(load(), email);
+      if (afterPull && afterPull.role !== "admin" && !confirmedStream(afterPull)) {
+        await withTimeout(fetchConfirmedStream(email), 25000);
+      }
+      await withTimeout(studentPush(email), 12000);
+      presenceHeartbeat(email, true).catch(function () {});
+      checkAnnouncements(email, true).catch(function () {});
+    } else {
+      // Offline / unreachable at login: queue it — the online, launch
+      // and visibility handlers pull + push automatically later.
+      markPendingSync(email);
+    }
+    refreshUi();
+  }
+  async function adminCloudAfterLogin(password) {
+    // Background only (panel already open): never abandon a slow
+    // Firebase sign-in/pull on a timeout race — that left this
+    // window marked "not connected" while the session actually
+    // landed seconds later, with no retry until a manual refresh.
+    // A fresh sign-in also restarts the banner's grace period, so an
+    // old failure can never flash an error over the new session.
+    cloudStatus.failSince = 0;
+    var fb = await fbEnsure(ADMIN_EMAIL, String(password), true, true)
+      .catch(function () { return null; });
+    cloudStatus.adminAuthError = fb ? "" : (fbEnsure.lastError || "");
+    // Pull either way: if this window's Firebase sign-in failed, the
+    // pull adopts a fresh admin session another window of the same
+    // browser stored, and its retry loop keeps reconnecting by itself
+    // instead of leaving this window marked "not connected".
+    await ensureAdminSync(load(), true).catch(function () {});
+    if (fb || adminCloudConnected()) scheduleAdminPush();
+    // Presence + newest student changes right behind the prefetch.
+    checkAdminLive(true).catch(function () {});
+    refreshUi();
+  }
+  var rawSetItem = null, rawRemoveItem = null;
+  try {
+    rawSetItem = Storage.prototype.setItem;
+    rawRemoveItem = Storage.prototype.removeItem;
+  } catch (e) {}
+
+  function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function lsSet(key, val) { try { (rawSetItem || localStorage.setItem).call(localStorage, key, val); } catch (e) {} }
+  function lsRemove(key) { try { (rawRemoveItem || localStorage.removeItem).call(localStorage, key); } catch (e) {} }
+  function lsJSON(key, fallback) {
+    try { var v = JSON.parse(lsGet(key) || "null"); return v == null ? fallback : v; }
+    catch (e) { return fallback; }
+  }
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise(function (res) { setTimeout(function () { res(null); }, ms); })]);
+  }
+  function hashStr(str) {
+    var h = 5381;
+    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+    return h.toString(36) + "-" + str.length;
+  }
+  function clone(obj) { return obj == null ? obj : JSON.parse(JSON.stringify(obj)); }
+
+  // ---- sync metadata (per-account local change times + tombstones) ----
+  function metaFor(email) {
+    var m = lsJSON(SYNC_META_PREFIX + email, null) || {};
+    m.chats = m.chats || 0; m.notes = m.notes || 0;
+    m.mockHistory = m.mockHistory || 0; m.mockProgress = m.mockProgress || 0;
+    m.chatDeleted = m.chatDeleted || {}; m.noteDeleted = m.noteDeleted || {};
+    m.lastPush = m.lastPush || 0; m.lastPull = m.lastPull || 0;
+    m.registryHash = m.registryHash || ""; m.registryAt = m.registryAt || 0;
+    m.adminStateAt = m.adminStateAt || 0;
+    m.pendingSync = m.pendingSync || 0;
+    return m;
+  }
+  function saveMeta(email, m) { lsSet(SYNC_META_PREFIX + email, JSON.stringify(m)); }
+  // Durable offline queue: every local change (progress, notes, chats,
+  // mock, settings) marks pendingSync on-device; it survives closing
+  // the app/APK and is cleared only after a successful Firebase push.
+  // Online / launch / login / visibility-return run syncStudentNow
+  // (pull + merge newest, then push), so queued work syncs by itself
+  // whenever internet returns — nothing waits for a manual refresh.
+  function markPendingSync(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    var m = metaFor(email); m.pendingSync = Date.now(); saveMeta(email, m);
+  }
+  function clearPendingSync(email, since) {
+    var m = metaFor(email);
+    if (m.pendingSync && (!since || m.pendingSync <= since)) { m.pendingSync = 0; saveMeta(email, m); }
+  }
+
+  // ---- Firebase Auth (REST, same project the app already uses) ----
+  function fbReadSession(admin) { return lsJSON(admin ? ADMIN_FB_KEY : FB_SESSION_KEY, null); }
+  function fbStoreSession(admin, sess) {
+    if (!sess) { lsRemove(admin ? ADMIN_FB_KEY : FB_SESSION_KEY); return; }
+    lsSet(admin ? ADMIN_FB_KEY : FB_SESSION_KEY, JSON.stringify(sess));
+  }
+  async function fbRefresh(admin, sess) {
+    if (!sess || !sess.refreshToken) return sess;
+    if (sess.expiresAt && sess.expiresAt - Date.now() > 5 * 60 * 1000) return sess;
+    try {
+      var res = await realFetch("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(FB_API_KEY), {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: sess.refreshToken })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok || !data.id_token) {
+        // Refresh refused (revoked/expired/deleted account): a token
+        // that is still valid keeps working, an expired one must not
+        // be handed out as if connected — every cloud read then
+        // fails silently and the panel looks device-only forever.
+        // Clear this window's dead copy (the shared copy is cleared
+        // only when it is the same session) so fbSessionFor can
+        // adopt a fresh session another window stored.
+        if (sess.expiresAt && sess.expiresAt - Date.now() > 60 * 1000) return sess;
+        fbStoreSession(admin, null);
+        return null;
+      }
+      var next = { uid: data.user_id || sess.uid, email: sess.email, idToken: data.id_token,
+        refreshToken: data.refresh_token || sess.refreshToken,
+        expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000 };
+      fbStoreSession(admin, next);
+      return next;
+    } catch (e) {
+      // Offline: keep the stored session for the next attempt, but
+      // do not pretend an expired token is connected.
+      return sess.expiresAt && sess.expiresAt - Date.now() > 60 * 1000 ? sess : null;
+    }
+  }
+  async function fbAuthCall(endpoint, email, password) {
+    var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:" + endpoint + "?key=" + encodeURIComponent(FB_API_KEY), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: email, password: password, returnSecureToken: true })
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok || !data.idToken) {
+      var msg = (data.error && data.error.message) || "FIREBASE_AUTH_FAILED";
+      var err = new Error(msg); err.fbCode = msg; throw err;
+    }
+    return { uid: data.localId, email: String(data.email || email).toLowerCase(), idToken: data.idToken,
+      refreshToken: data.refreshToken, expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000 };
+  }
+  // Sign in to Firebase; optionally create the account if it does not exist yet.
+  async function fbEnsure(email, password, create, admin) {
+    email = String(email || "").trim().toLowerCase();
+    try {
+      var sess = await fbAuthCall("signInWithPassword", email, password);
+      fbStoreSession(admin, sess);
+      fbEnsure.lastError = "";
+      return sess;
+    } catch (e) {
+      if (!create) { fbEnsure.lastError = e.fbCode || e.message || ""; return null; }
+      try {
+        var created = await fbAuthCall("signUp", email, password);
+        fbStoreSession(admin, created);
+        fbEnsure.lastError = "";
+        return created;
+      } catch (e2) { fbEnsure.lastError = e2.fbCode || e2.message || ""; return null; }
+    }
+  }
+  async function fbSessionFor(email, admin) {
+    var want = String(email || "").toLowerCase();
+    function usable(x) {
+      return !!(x && x.uid && x.idToken &&
+        (!want || String(x.email || "").toLowerCase() === want));
+    }
+    var sess = fbReadSession(admin);
+    if (usable(sess)) {
+      var refreshed = await fbRefresh(admin, sess);
+      if (refreshed) return refreshed;
+    }
+    // This window's copy is missing, for another account, expired or
+    // revoked. Adopt the newest shared copy another window of the
+    // same browser stored (same account only — a student window can
+    // never adopt another student's session, and the admin window
+    // adopts only admin@gmail.com), so every window reconnects by
+    // itself instead of staying on a dead session.
+    try {
+      var raw = window.__reduogSharedSessionGet &&
+        window.__reduogSharedSessionGet(admin ? ADMIN_FB_KEY : FB_SESSION_KEY);
+      var shared = raw ? JSON.parse(raw) : null;
+      if (usable(shared) && (!sess || shared.uid !== sess.uid ||
+          shared.refreshToken !== sess.refreshToken)) {
+        fbStoreSession(admin, shared);
+        return fbRefresh(admin, shared);
+      }
+    } catch (e) {}
+    return null;
+  }
+  async function fbUpdatePassword(sess, newPassword) {
+    var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:update?key=" + encodeURIComponent(FB_API_KEY), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idToken: sess.idToken, password: newPassword, returnSecureToken: true })
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok || !data.idToken) return null;
+    var next = { uid: data.localId || sess.uid, email: sess.email, idToken: data.idToken,
+      refreshToken: data.refreshToken || sess.refreshToken,
+      expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000 };
+    fbStoreSession(false, next);
+    return next;
+  }
+
+  // ---- Firestore REST (JSON-string documents, chunked under the 1MiB cap) ----
+  function timedFetch(url, init) {
+    if (typeof AbortController === "undefined") return realFetch(url, init);
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 12000);
+    var opts = Object.assign({}, init || {}, { signal: ctrl.signal });
+    return realFetch(url, opts).finally(function () { clearTimeout(timer); });
+  }
+  function fsUrl(path) {
+    return "https://firestore.googleapis.com/v1/projects/" + FB_PROJECT +
+      "/databases/(default)/documents/" + path;
+  }
+  function parseFsDoc(doc) {
+    var fields = (doc && doc.fields) || {};
+    var text = "";
+    if (fields.data && fields.data.stringValue) text = fields.data.stringValue;
+    else for (var i = 0; fields["data" + i] && fields["data" + i].stringValue != null; i++) text += fields["data" + i].stringValue;
+    var out = { name: (doc && doc.name) || "",
+      updatedAt: fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0 };
+    if (!text) { out.missing = true; return out; }
+    try { out.data = JSON.parse(text); } catch (e) { out.missing = true; }
+    return out;
+  }
+  async function fsGet(path, sess) {
+    // No instant retry: the live check / sync scheduler retries with
+    // backoff, so one flaky moment costs one read, never two.
+    try {
+      var res = await timedFetch(fsUrl(path), { headers: { authorization: "Bearer " + sess.idToken } });
+      noteFsStatus(res.status);
+      if (res.status === 404) return { missing: true };
+      if (!res.ok) return { denied: true, status: res.status,
+        quota: res.status === 429 };
+      var doc = await res.json().catch(function () { return {}; });
+      return parseFsDoc(doc);
+    } catch (e) {
+      noteCloudFail("network");
+      return { denied: true, offline: true, status: 0 };
+    }
+  }
+  // Tiny change check: fetch only the updatedAt field of a document.
+  async function fsGetUpdatedAt(path, sess) {
+    try {
+      var res = await timedFetch(fsUrl(path) + "?mask.fieldPaths=updatedAt",
+        { headers: { authorization: "Bearer " + sess.idToken } });
+      noteFsStatus(res.status);
+      fsGetUpdatedAt.lastStatus = res.status;
+      if (res.status === 404) return 0;
+      if (!res.ok) return null;
+      var doc = await res.json().catch(function () { return {}; });
+      var fields = doc.fields || {};
+      return fields.updatedAt ? Number(fields.updatedAt.integerValue || 0) : 0;
+    } catch (e) {
+      fsGetUpdatedAt.lastStatus = 0;
+      noteCloudFail("network");
+      return null;
+    }
+  }
+  // Only documents changed since a watermark (admin live check), so
+  // the panel follows every student's progress/profile/AD-seen in
+  // seconds without re-reading every account. Returns null when the
+  // rules/query deny it — the periodic full pull still covers it.
+  async function fsQueryChanged(collectionId, sess, sinceMs, collectionGroup) {
+    try {
+      var url = "https://firestore.googleapis.com/v1/projects/" + FB_PROJECT +
+        "/databases/(default)/documents:runQuery";
+      var body = { structuredQuery: {
+        from: [{ collectionId: collectionId, allDescendants: !!collectionGroup }],
+        where: { fieldFilter: { field: { fieldPath: "updatedAt" },
+          op: "GREATER_THAN", value: { integerValue: String(Math.max(0, sinceMs || 0)) } } },
+        orderBy: [{ field: { fieldPath: "updatedAt" }, direction: "ASCENDING" }],
+        limit: 100
+      } };
+      var res = await timedFetch(url, { method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
+        body: JSON.stringify(body) });
+      fsQueryChanged.lastStatus = res.status;
+      noteFsStatus(res.status);
+      if (!res.ok) return null;
+      var rows = await res.json().catch(function () { return []; });
+      if (!Array.isArray(rows)) return null;
+      return rows.filter(function (r) { return r && r.document; })
+        .map(function (r) { return parseFsDoc(r.document); });
+    } catch (e) {
+      fsQueryChanged.lastStatus = 0;
+      noteCloudFail("network");
+      return null;
+    }
+  }
+  async function fsPatch(path, sess, obj, updatedAt, keepalive) {
+    var text = JSON.stringify(obj);
+    var fields = { updatedAt: { integerValue: String(updatedAt || Date.now()) },
+      email: { stringValue: String(sess.email || "") }, v: { integerValue: "1" } };
+    var CHUNK = 150000;
+    for (var i = 0; i * CHUNK < text.length; i++) {
+      fields["data" + i] = { stringValue: text.slice(i * CHUNK, (i + 1) * CHUNK) };
+    }
+    try {
+      var res = await timedFetch(fsUrl(path), {
+        method: "PATCH", keepalive: !!keepalive,
+        headers: { "content-type": "application/json", authorization: "Bearer " + sess.idToken },
+        body: JSON.stringify({ fields: fields })
+      });
+      noteFsStatus(res.status);
+      fsPatch.lastStatus = res.status;
+      return res.ok;
+    } catch (e) {
+      fsPatch.lastStatus = 0;
+      noteCloudFail("network");
+      return false;
+    }
+  }
+  // List every document in a collection (paginated, so the admin
+  // panel is not capped at the first page of students). The list
+  // response already carries each document's contents, so callers
+  // use them directly — re-reading every student again one by one
+  // doubled the quota cost of every admin pull. Returns null when
+  // the read fails (refused, quota or connection), [] when empty.
+  async function fsListDocs(path, sess) {
+    var docs = [], pageToken = "";
+    try {
+      for (var page = 0; page < 50; page++) {
+        var url = fsUrl(path) + "?pageSize=300" +
+          (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+        var res = await timedFetch(url, { headers: { authorization: "Bearer " + sess.idToken } });
+        fsListDocs.lastStatus = res.status;
+        noteFsStatus(res.status);
+        if (!res.ok) return docs.length ? docs : null;
+        var data = await res.json().catch(function () { return {}; });
+        (data.documents || []).forEach(function (d) { docs.push(parseFsDoc(d)); });
+        pageToken = data.nextPageToken || "";
+        if (!pageToken) return docs;
+      }
+      return docs.length ? docs : null;
+    } catch (e) {
+      fsListDocs.lastStatus = 0;
+      noteCloudFail("network");
+      return docs.length ? docs : null;
+    }
+  }
+  async function mapBatch(items, size, fn) {
+    var out = new Array(items.length);
+    for (var i = 0; i < items.length; i += size) {
+      var slice = items.slice(i, i + size);
+      var results = await Promise.all(slice.map(function (item, j) { return fn(item, i + j); }));
+      results.forEach(function (r, j) { out[i + j] = r; });
+    }
+    return out;
+  }
+  // Trim a cloud copy until it fits one Firestore document (local copy untouched).
+  function fitCloud(obj, trims) {
+    var copy = clone(obj);
+    var i = 0;
+    while (JSON.stringify(copy).length > 880000 && i < trims.length) { trims[i](copy); i++; }
+    return copy;
+  }
+
+  // ---- account snapshot / merge ----
+  function accountSnapshot(a) {
+    applyAutoUnlock(a);
+    return { email: a.email, uid: a.uid || "", provider: a.provider, role: a.role, blocked: !!a.blocked,
+      unlockAll: effectiveUnlockAll(a), unlockAllAt: a.unlockAllAt || 0,
+      createdAt: a.createdAt, kyc: clone(a.kyc), profile: clone(a.profile),
+      attempts: clone(a.attempts || []), sessions: clone(a.sessions || []),
+      units: clone(a.units || []), activity: clone(a.activity || []), studyResume: clone(a.studyResume || null),
+      syncUpdatedAt: a.syncUpdatedAt || 0, profileUpdatedAt: a.profileUpdatedAt || 0,
+      passwordUpdatedAt: a.passwordUpdatedAt || 0,
+      lastSeenAt: a.lastSeenAt || 0, onlineUntil: a.onlineUntil || 0,
+      announcementSeen: clone(a.announcementSeen || {}) };
+  }
+  function unionBy(local, cloud, keyFn, cap) {
+    var seen = {}, out = [];
+    (local || []).concat(cloud || []).forEach(function (item) {
+      if (!item) return;
+      var k = keyFn(item);
+      if (seen[k]) return;
+      seen[k] = 1; out.push(item);
+    });
+    return cap ? out.slice(0, cap) : out;
+  }
+  var UNIT_RANK = { done: 3, completed: 3, in_progress: 2, started: 1, locked: 0 };
+  var SESSION_RANK = { done: 3, completed: 3, missed: 2, skipped: 2, planned: 1, pending: 1 };
+  function mergeAccount(local, snap, cloudUpdatedAt) {
+    if (!snap) return local;
+    var cloudProfileAt = snap.profileUpdatedAt || 0;
+    var localProfileAt = local.profileUpdatedAt || 0;
+    if (snap.uid) local.uid = snap.uid;
+    if (snap.createdAt && (!local.createdAt || snap.createdAt < local.createdAt)) local.createdAt = snap.createdAt;
+    if (snap.provider && local.provider !== "local") local.provider = snap.provider;
+    if (cloudProfileAt > localProfileAt) {
+      // Newer profile wins, but an unconfirmed snapshot never erases a
+      // confirmed registration/stream already on this device.
+      if (snap.kyc && (validStream(snap.kyc.stream) || !confirmedStream(local))) local.kyc = clone(snap.kyc);
+      if (snap.profile) local.profile = clone(snap.profile);
+      local.blocked = !!snap.blocked;
+      local.profileUpdatedAt = cloudProfileAt;
+    } else {
+      // Local profile newer (e.g. offline settings change): keep it,
+      // but still take the confirmed registration/stream from cloud
+      // when this device has none — a stale guessed profile stream
+      // must never outrank the real stream.
+      if (!confirmedStream(local) && snap.kyc && validStream(snap.kyc.stream)) local.kyc = clone(snap.kyc);
+      else if (!local.kyc && snap.kyc) local.kyc = clone(snap.kyc);
+      if (!local.profile && snap.profile) local.profile = clone(snap.profile);
+    }
+    if ((snap.unlockAllAt || 0) > (local.unlockAllAt || 0)) {
+      local.unlockAll = !!snap.unlockAll;
+      local.unlockAllAt = snap.unlockAllAt || 0;
+    }
+    local.attempts = unionBy(local.attempts, snap.attempts, function (x) {
+      return [x.questionId, x.createdAt, x.correct].join("|");
+    }, 2000).sort(function (x, y) { return String(y.createdAt || "").localeCompare(String(x.createdAt || "")); });
+    local.activity = unionBy(local.activity, snap.activity, function (x) {
+      return [x.type, x.detail, x.createdAt].join("|");
+    }, 300).sort(function (x, y) { return String(y.createdAt || "").localeCompare(String(x.createdAt || "")); });
+    var units = {};
+    (local.units || []).concat(snap.units || []).forEach(function (u) {
+      if (!u || !u.unitId) return;
+      var cur = units[u.unitId];
+      if (!cur || (UNIT_RANK[u.status] || 0) > (UNIT_RANK[cur.status] || 0)) units[u.unitId] = clone(u);
+    });
+    local.units = Object.keys(units).map(function (k) { return units[k]; });
+    var sessions = {};
+    (local.sessions || []).concat(snap.sessions || []).forEach(function (s) {
+      if (!s) return;
+      var k = s.date + "|" + s.subject;
+      var cur = sessions[k];
+      if (!cur || (SESSION_RANK[s.status] || 0) > (SESSION_RANK[cur.status] || 0)) sessions[k] = clone(s);
+    });
+    local.sessions = Object.keys(sessions).map(function (k) { return sessions[k]; });
+    if (snap.studyResume && (!local.studyResume || (snap.studyResume.updatedAt || 0) > (local.studyResume.updatedAt || 0))) local.studyResume = clone(snap.studyResume);
+    if (!local.announcementSeen) local.announcementSeen = {};
+    Object.keys(snap.announcementSeen || {}).forEach(function (id) {
+      local.announcementSeen[id] = Math.max(local.announcementSeen[id] || 0, snap.announcementSeen[id] || 0);
+    });
+    local.lastSeenAt = Math.max(local.lastSeenAt || 0, snap.lastSeenAt || 0);
+    local.onlineUntil = Math.max(local.onlineUntil || 0, snap.onlineUntil || 0);
+    local.syncUpdatedAt = Math.max(local.syncUpdatedAt || 0, snap.syncUpdatedAt || 0, cloudUpdatedAt || 0);
+    local.passwordUpdatedAt = Math.max(local.passwordUpdatedAt || 0, snap.passwordUpdatedAt || 0);
+    applyAutoUnlock(local);
+    ensureProfile(local);
+    return local;
+  }
+  function mergeById(local, cloud, deleted, cap) {
+    var byId = {};
+    (cloud || []).concat(local || []).forEach(function (item) {
+      if (!item || item.id == null) return;
+      var cur = byId[item.id];
+      var itemAt = Date.parse(item.updatedAt) || item.updatedAt || 0;
+      var curAt = cur ? (Date.parse(cur.updatedAt) || cur.updatedAt || 0) : -1;
+      if (!cur || itemAt >= curAt) byId[item.id] = item;
+    });
+    var out = Object.keys(byId).map(function (k) { return byId[k]; }).filter(function (item) {
+      var delAt = deleted && deleted[item.id];
+      var itemAt = Date.parse(item.updatedAt) || item.updatedAt || 0;
+      return !delAt || itemAt > delAt;
+    });
+    out.sort(function (x, y) {
+      return (Date.parse(y.updatedAt) || y.updatedAt || 0) - (Date.parse(x.updatedAt) || x.updatedAt || 0);
+    });
+    return cap ? out.slice(0, cap) : out;
+  }
+  function mergeDeleted(local, cloud) {
+    var out = clone(local || {});
+    Object.keys(cloud || {}).forEach(function (k) { out[k] = Math.max(out[k] || 0, cloud[k] || 0); });
+    return out;
+  }
+
+  // ---- student extras (chats / notes / mock) in localStorage ----
+  function extrasKeys(email) {
+    return { chats: "reduog-buro-chats-v1:" + email,
+      notes: "study-notes-" + email,
+      mockHistory: "reduog-mock-history-v1:" + email,
+      mockProgress: "reduog-mock-progress-v1:" + email,
+      examsUi: "reduog-exams-ui-v1:" + email };
+  }
+  function readExtras(email) {
+    var k = extrasKeys(email);
+    return { chats: lsJSON(k.chats, []), notes: lsJSON(k.notes, []),
+      mockHistory: lsJSON(k.mockHistory, []),
+      mockProgress: lsJSON(k.mockProgress, null), examsUi: lsJSON(k.examsUi, null) };
+  }
+  function writeExtras(email, extras) {
+    var k = extrasKeys(email);
+    function put(key, value) {
+      var raw = value == null ? null : JSON.stringify(value);
+      if (lsGet(key) === raw) return;
+      if (raw == null) lsRemove(key); else lsSet(key, raw);
+      broadcastExtras(key, raw);
+    }
+    if (extras.chats) put(k.chats, extras.chats.slice(0, 60));
+    if (extras.notes) put(k.notes, extras.notes);
+    if (extras.mockHistory) put(k.mockHistory, extras.mockHistory.slice(0, 50));
+    put(k.mockProgress, extras.mockProgress || null);
+    if (extras.examsUi) put(k.examsUi, extras.examsUi);
+  }
+
+  // Merge one db copy into another without losing either side. Used when
+  // a slow cloud pull or a long action finishes after newer local changes
+  // were saved, so stale copies never clobber fresh data.
+  function mergeDbInto(target, source) {
+    var overrides = adminOverrides(target);
+    Object.keys(source.adminOverrides || {}).forEach(function (email) {
+      var cur = overrides[email];
+      if (!cur || (source.adminOverrides[email].updatedAt || 0) > (cur.updatedAt || 0)) {
+        overrides[email] = clone(source.adminOverrides[email]);
+      }
+    });
+    (source.accounts || []).forEach(function (src) {
+      if (overrides[src.email] && overrides[src.email].deleted) return;
+      var dst = find(target, src.email);
+      if (!dst) { target.accounts.push(clone(src)); return; }
+      var dstPasswordAt = dst.passwordUpdatedAt || 0;
+      mergeAccount(dst, accountSnapshot(src), src.syncUpdatedAt || 0);
+      if ((src.passwordUpdatedAt || 0) > dstPasswordAt) {
+        dst.salt = src.salt; dst.hash = src.hash; dst.passwordUpdatedAt = src.passwordUpdatedAt;
+      }
+      if (src.role === "admin") dst.role = "admin";
+    });
+    target.accounts = target.accounts.filter(function (a) {
+      return !(overrides[a.email] && overrides[a.email].deleted);
+    });
+    target.sessionDeleted = mergeDeleted(target.sessionDeleted || {}, source.sessionDeleted || {});
+    Object.keys(source.sessions || {}).forEach(function (t) {
+      if (!target.sessions[t] && !target.sessionDeleted[hashStr(String(t))]) {
+        target.sessions[t] = source.sessions[t];
+      }
+    });
+    Object.keys(target.sessions).forEach(function (t) {
+      var email = target.sessions[t].email;
+      if ((overrides[email] && overrides[email].deleted) ||
+          target.sessionDeleted[hashStr(String(t))]) killSession(target, t);
+    });
+    target.fileDeleted = mergeDeleted(target.fileDeleted || {}, source.fileDeleted || {});
+    (source.files || []).forEach(function (f) {
+      if (target.fileDeleted[f.id]) return;
+      var existing = target.files.find(function (x) { return x.id === f.id; });
+      if (!existing) target.files.push(clone(f));
+      else if (!existing.url && f.url) Object.assign(existing, clone(f));
+    });
+    target.files = target.files.filter(function (f) { return !target.fileDeleted[f.id]; });
+    mergeAnnouncements(target, source.announcements || []);
+    var srcForce = normalizeApkForce(source.apkForceUpdate);
+    if (srcForce && (!normalizeApkForce(target.apkForceUpdate) ||
+        srcForce.updatedAt > target.apkForceUpdate.updatedAt)) {
+      target.apkForceUpdate = srcForce;
+    }
+    target.nextFileId = Math.max(target.nextFileId || 1, source.nextFileId || 1);
+    normalizeAutoUnlockDb(target);
+    return target;
+  }
+  function saveMerged(db, snapshotRaw) {
+    var currentRaw = lsGet(DB_KEY);
+    if (currentRaw != null && currentRaw !== snapshotRaw) {
+      var fresh = load();
+      mergeDbInto(fresh, db);
+      save(fresh);
+      return fresh;
+    }
+    save(db);
+    return db;
+  }
+
+  // ---- student pull / push ----
+  async function studentPull(db, email, sess) {
+    email = String(email).toLowerCase();
+    var base = "users/" + encodeURIComponent(sess.uid) + "/sync/";
+    var results = await Promise.all([
+      fsGet(base + "account", sess), fsGet(base + "chats", sess),
+      fsGet(base + "notes", sess), fsGet(base + "mock", sess)
+    ]);
+    var accountDoc = results[0], chatsDoc = results[1], notesDoc = results[2], mockDoc = results[3];
+    if (results.some(function (r) { return r.denied; })) return null;
+    db = load();
+    var a = find(db, email);
+    if (!a) { a = newAccount(email, "firebase"); db.accounts.push(a); }
+    if (accountDoc.data) mergeAccount(a, accountDoc.data.account || accountDoc.data, accountDoc.updatedAt);
+    ensureProfile(a);
+    var meta = metaFor(email);
+    var extras = readExtras(email);
+    if (chatsDoc.data) {
+      meta.chatDeleted = mergeDeleted(meta.chatDeleted, chatsDoc.data.deleted);
+      extras.chats = mergeById(extras.chats, chatsDoc.data.chats, meta.chatDeleted, 60);
+      meta.chats = Math.max(meta.chats, chatsDoc.updatedAt || 0);
+    }
+    if (notesDoc.data) {
+      meta.noteDeleted = mergeDeleted(meta.noteDeleted, notesDoc.data.deleted);
+      extras.notes = mergeById(extras.notes, notesDoc.data.notes, meta.noteDeleted, 0);
+      meta.notes = Math.max(meta.notes, notesDoc.updatedAt || 0);
+    }
+    if (mockDoc.data) {
+      extras.mockHistory = unionBy(extras.mockHistory, mockDoc.data.history, function (x) {
+        return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+      }, 50).sort(function (x, y) { return String(y.finishedAt || "").localeCompare(String(x.finishedAt || "")); });
+      meta.mockHistory = Math.max(meta.mockHistory, mockDoc.updatedAt || 0);
+      var cloudProgressAt = mockDoc.data.progressUpdatedAt || 0;
+      if (cloudProgressAt > (meta.mockProgress || 0)) {
+        extras.mockProgress = mockDoc.data.progress || null;
+        extras.examsUi = mockDoc.data.examsUi || extras.examsUi;
+        meta.mockProgress = cloudProgressAt;
+      }
+    }
+    writeExtras(email, extras);
+    meta.lastPull = Date.now();
+    saveMeta(email, meta);
+    save(db);
+    return a;
+  }
+  function studentDocs(email, db) {
+    var a = find(db, email);
+    if (!a) return null;
+    var meta = metaFor(email);
+    var extras = readExtras(email);
+    var account = fitCloud({ account: accountSnapshot(a) }, [
+      function (c) { c.account.attempts = c.account.attempts.slice(0, 800); c.account.activity = c.account.activity.slice(0, 150); },
+      function (c) { c.account.attempts = c.account.attempts.slice(0, 300); c.account.activity = c.account.activity.slice(0, 60); }
+    ]);
+    var chats = fitCloud({ chats: extras.chats, deleted: meta.chatDeleted }, [
+      function (c) { c.chats = c.chats.slice(0, 30); },
+      function (c) { c.chats = c.chats.slice(0, 15).map(function (ch) {
+        var copy = clone(ch); copy.messages = (copy.messages || []).slice(-80); return copy; }); }
+    ]);
+    // Cloud copy only: if notes ever outgrow one cloud doc, pinned and
+    // most-recently-edited notes are kept first. The on-device list is
+    // never trimmed, reordered or edited by this.
+    var notesForCloud = (extras.notes || []).slice().sort(function (x, y) {
+      var pin = ((y && y.pinned ? 1 : 0) - (x && x.pinned ? 1 : 0));
+      if (pin) return pin;
+      return ((Date.parse(y && y.updatedAt) || (y && y.updatedAt) || 0) -
+              (Date.parse(x && x.updatedAt) || (x && x.updatedAt) || 0));
+    });
+    var notes = fitCloud({ notes: notesForCloud, deleted: meta.noteDeleted }, [
+      function (c) { c.notes = c.notes.slice(0, 200); },
+      function (c) { c.notes = c.notes.slice(0, 100); }
+    ]);
+    var mock = { history: extras.mockHistory, progress: extras.mockProgress,
+      examsUi: extras.examsUi, progressUpdatedAt: meta.mockProgress || 0 };
+    var now = Date.now();
+    return { account: account, chats: chats, notes: notes, mock: mock,
+      accountAt: Math.max(a.syncUpdatedAt || 0, a.profileUpdatedAt || 0, 1),
+      chatsAt: Math.max(meta.chats || 0, 1), notesAt: Math.max(meta.notes || 0, 1),
+      mockAt: Math.max(meta.mockHistory || 0, meta.mockProgress || 0, 1), now: now };
+  }
+  function livePayloadFor(docs) {
+    return { hashes: {
+        account: hashStr(JSON.stringify(docs.account)),
+        chats: hashStr(JSON.stringify(docs.chats)),
+        notes: hashStr(JSON.stringify(docs.notes)),
+        mock: hashStr(JSON.stringify(docs.mock)) },
+      accountAt: docs.accountAt, chatsAt: docs.chatsAt,
+      notesAt: docs.notesAt, mockAt: docs.mockAt };
+  }
+  function liveSeenKey(email) { return "reduog-live-seen-v1:" + email; }
+  function markLiveSeen(email, docs) {
+    try { lsSet(liveSeenKey(email), hashStr(JSON.stringify(livePayloadFor(docs)))); } catch (e) {}
+  }
+  async function studentPush(email, keepalive) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return false;
+    var pushStartedAt = Date.now();
+    var acct0 = find(load(), email);
+    if (acct0 && acct0.role !== "admin" && !confirmedStream(acct0)) {
+      // Never push an unconfirmed/defaulted profile over the real
+      // Firebase profile. Registration/stream confirmation schedules
+      // a fresh push once the exact stream is known.
+      markPendingSync(email);
+      return false;
+    }
+    var sess = await fbSessionFor(email, false);
+    if (!sess) { markPendingSync(email); return false; }
+    var st0 = syncState[email] || (syncState[email] = {});
+    if (!st0.pullOk) {
+      await ensureStudentSync(load(), email, false);
+      if (!st0.pullOk) {
+        markPendingSync(email);
+        clearTimeout(pushTimers[email]);
+        pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); },
+          cloudRetryDelay(30000));
+        return false;
+      }
+    }
+    var db = load();
+    var docs = studentDocs(email, db);
+    if (!docs) return false;
+    var hash = hashStr(JSON.stringify([docs.account, docs.chats, docs.notes, docs.mock]));
+    var st = syncState[email] || (syncState[email] = {});
+    if (!keepalive && st.pushedHash === hash) {
+      await registryMirror(email, sess, docs);
+      clearPendingSync(email, pushStartedAt);
+      return true;
+    }
+    var base = "users/" + encodeURIComponent(sess.uid) + "/sync/";
+    // Batch: write only documents whose content actually changed
+    // since the last successful push (per-doc hashes in memory).
+    st.docHashes = st.docHashes || {};
+    // Tiny live index: the same account on another browser/APK polls
+    // only this document every few seconds and pulls the full parts
+    // the moment any hash changes — progress, profile/settings,
+    // notes, chats and mock stay exact everywhere.
+    var livePayload = livePayloadFor(docs);
+    var docJobs = [
+      ["account", base + "account", docs.account, Math.max(docs.accountAt, docs.now)],
+      ["chats", base + "chats", docs.chats, Math.max(docs.chatsAt, docs.now)],
+      ["notes", base + "notes", docs.notes, Math.max(docs.notesAt, docs.now)],
+      ["mock", base + "mock", docs.mock, Math.max(docs.mockAt, docs.now)],
+      ["live", base + "live", livePayload, docs.now]
+    ];
+    var jobs = [], jobKeys = [];
+    docJobs.forEach(function (j) {
+      var h = hashStr(JSON.stringify(j[2]));
+      if (keepalive || st.docHashes[j[0]] !== h) { jobs.push(fsPatch(j[1], sess, j[2], j[3], keepalive)); jobKeys.push([j[0], h]); }
+    });
+    if (jobKeys.length && (keepalive || !st.docHashes.parent)) {
+      // Parent doc so an admin allowed by the rules can list students.
+      jobs.push(fsPatch("users/" + encodeURIComponent(sess.uid), sess,
+        { email: email, updatedAt: docs.now }, docs.now, keepalive));
+      jobKeys.push(["parent", "1"]);
+    }
+    var results = jobs.length ? await Promise.all(jobs) : [true];
+    results.forEach(function (okDoc, i) { if (okDoc && jobKeys[i]) st.docHashes[jobKeys[i][0]] = jobKeys[i][1]; });
+    // The parent users/{uid} doc counts too: it is what lets the admin
+    // list this account, so a failed parent write must retry.
+    var ok = results.every(Boolean);
+    if (!ok) markPendingSync(email);
+    if (!ok) {
+      st.retries = (st.retries || 0) + 1;
+      if (st.retries <= 12) {
+        clearTimeout(pushTimers[email]);
+        pushTimers[email] = setTimeout(function () { studentPush(email).catch(function () {}); },
+          cloudRetryDelay(Math.min(15000 * st.retries, 300000)));
+      }
+    } else st.retries = 0;
+    if (ok) {
+      st.pushedHash = hash;
+      var meta = metaFor(email); meta.lastPush = Date.now(); saveMeta(email, meta);
+      clearPendingSync(email, pushStartedAt);
+      markLiveSeen(email, docs);
+      await registryMirror(email, sess, docs);
+    }
+    return ok;
+  }
+  // Mirror this account to reduogRegistry/{uid} on every change so the
+  // admin panel can list every signed-up student. While the Firestore
+  // rules still deny that path the write fails silently and is retried
+  // on later pushes (throttled), so publishing the rules is enough —
+  // the next sign-in/push mirrors the account with no other step.
+  async function registryMirror(email, sess, docs) {
+    try {
+      var snap = clone(docs.account.account);
+      snap.uid = sess.uid;
+      snap.attempts = (snap.attempts || []).slice(0, 500);
+      snap.activity = (snap.activity || []).slice(0, 100);
+      snap.mockHistory = (docs.mock.history || []).slice(0, 50);
+      snap.notes = adminNotesOut(docs.notes && docs.notes.notes);
+      snap.chats = adminChatsOut(docs.chats && docs.chats.chats);
+      var fitted = fitCloud({ account: snap }, [
+        function (c) { c.account.notes = (c.account.notes || []).slice(0, 30);
+          c.account.chats = (c.account.chats || []).slice(0, 10); },
+        function (c) { c.account.notes = (c.account.notes || []).slice(0, 10);
+          c.account.chats = []; },
+        function (c) { c.account.attempts = c.account.attempts.slice(0, 150);
+          c.account.activity = c.account.activity.slice(0, 40); },
+        function (c) { c.account.attempts = c.account.attempts.slice(0, 40);
+          c.account.activity = c.account.activity.slice(0, 15); c.account.mockHistory = [];
+          c.account.notes = []; c.account.chats = []; }
+      ]);
+      var hash = hashStr(JSON.stringify(fitted));
+      var meta = metaFor(email);
+      if (meta.registryHash === hash) return true;
+      meta.registryAt = Date.now(); saveMeta(email, meta);
+      var ok = await fsPatch("reduogRegistry/" + encodeURIComponent(sess.uid), sess,
+        fitted, Date.now());
+      if (ok) { meta = metaFor(email); meta.registryHash = hash; saveMeta(email, meta); }
+      return ok;
+    } catch (e) { return false; }
+  }
+  async function maybeApplyAdminState(db, email, sess) {
+    var meta = metaFor(email);
+    // Avoid repeated reads: admin state is checked at most every
+    // 5 minutes per student (sign-in pull still applies it first).
+    if (meta.adminStateAt && Date.now() - meta.adminStateAt < 5 * 60 * 1000 && syncState[email] && syncState[email].adminChecked) return;
+    meta.adminStateAt = Date.now(); saveMeta(email, meta);
+    if (syncState[email]) syncState[email].adminChecked = true;
+    db = load();
+    var snapshotRaw = lsGet(DB_KEY);
+    var a = find(db, email);
+    var ovDoc = await fsGet(overrideDocPath(email), sess);
+    if (a && ovDoc.data && ovDoc.data.override) {
+      await applyOverride(db, a, ovDoc.data.override);
+    }
+    var filesDoc = await fsGet("reduogAdmin/files", sess);
+    if (filesDoc.data) adoptApkForce(db, filesDoc.data.apkForceUpdate);
+    if (a && filesDoc.data) {
+      var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
+      if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
+        a.unlockAll = lockEntry.unlockAll;
+        a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
+      }
+      applyAutoUnlock(a);
+    }
+    if (filesDoc.data && filesDoc.data.filesMeta && filesDoc.data.filesMeta.length) {
+      if (filesDoc.data.fileDeleted) {
+        db.fileDeleted = mergeDeleted(db.fileDeleted || {}, filesDoc.data.fileDeleted);
+        db.files = db.files.filter(function (f) { return !db.fileDeleted[f.id]; });
+      }
+      await mergeAdminFiles(db, filesDoc.data.filesMeta, sess, "reduogAdmin/");
+    }
+    saveMerged(db, snapshotRaw);
+  }
+  async function applyOverride(db, a, ov) {
+    if (!ov) return;
+    if (ov.deleted) { a.blocked = true; return; }
+    if (typeof ov.blocked === "boolean" && (ov.blockedAt || 0) >= (a.profileUpdatedAt || 0)) {
+      a.blocked = ov.blocked;
+      a.profileUpdatedAt = Math.max(a.profileUpdatedAt || 0, ov.blockedAt || 0);
+    }
+    if (ov.kyc && ((ov.updatedAt || 0) >= (a.profileUpdatedAt || 0) || !confirmedStream(a))) {
+      a.kyc = Object.assign({}, a.kyc || {}, clone(ov.kyc));
+      ensureProfile(a);
+      if (a.profile) { a.profile.name = a.kyc.fullName; a.profile.stream = a.kyc.stream; a.profile.examYear = a.kyc.examYear; }
+      a.profileUpdatedAt = Math.max(a.profileUpdatedAt || 0, ov.updatedAt || 0);
+    }
+    if (typeof ov.unlockAll === "boolean" && (ov.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
+      a.unlockAll = ov.unlockAll;
+      a.unlockAllAt = Math.max(a.unlockAllAt || 0, ov.unlockAllAt || 0);
+    }
+    applyAutoUnlock(a);
+    if (ov.resetAt && ov.resetAt > (a.passwordUpdatedAt || 0)) {
+      await setPassword(a, "123456");
+      a.passwordUpdatedAt = ov.resetAt;
+      killSessionsFor(db, a.email);
+    }
+  }
+  function scheduleStudentPush(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    markPendingSync(email);
+    clearTimeout(pushTimers[email]);
+    pushTimers[email] = setTimeout(function () {
+      studentPush(email).catch(function () {});
+    }, 1500);
+  }
+  // Pull once per page load (sign-in / refresh), merge, then push the merge.
+  async function ensureStudentSync(db, email, force) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return null;
+    var st = syncState[email] || (syncState[email] = {});
+    if (st.pulling) return st.pulling;
+    if (!force && st.pulledAt && Date.now() - st.pulledAt < 5 * 60 * 1000) return null;
+    st.pulling = (async function () {
+      try {
+        var sess = await fbSessionFor(email, false);
+        if (!sess) return null;
+        var a = await studentPull(db, email, sess);
+        if (!a) {
+          st.pulledAt = 0;
+          setTimeout(function () {
+            if (!cloudPaused()) ensureStudentSync(load(), email, true);
+            else setTimeout(function () { ensureStudentSync(load(), email, true); },
+              cloudRetryDelay(30000));
+          }, cloudRetryDelay(30000));
+          return null;
+        }
+        // Awaited: a block/reset/edit by the admin must be applied
+        // before sign-in completes, not race with it.
+        await maybeApplyAdminState(db, email, sess).catch(function () {});
+        st.pulledAt = Date.now();
+        st.pullOk = true;
+        scheduleStudentPush(email);
+        refreshUi();
+        return find(load(), email) || a;
+      } catch (e) { return null; }
+      finally { st.pulling = null; }
+    })();
+    return st.pulling;
+  }
+
+  // Silent background repair for an old/missing on-device stream:
+  // fetch the Firebase profile (account doc, then registry mirror and
+  // admin override) and restore the exact sign-up stream. This is
+  // NEVER awaited by login/reopen and never blocks or errors — the
+  // Library is already open; when the repair lands the screen
+  // refreshes in place with exactly the student's own subjects.
+  async function fetchConfirmedStream(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return null;
+    var cur = find(load(), email);
+    if (cur && confirmedStream(cur)) { ensureProfile(cur); return cur; }
+    var st = syncState[email] || (syncState[email] = {});
+    if (st.streamFetchAt && Date.now() - st.streamFetchAt < 60000) return null;
+    st.streamFetchAt = Date.now();
+    var sess = await fbSessionFor(email, false);
+    if (!sess) return null;
+    await withTimeout(ensureStudentSync(load(), email, true), 25000);
+    cur = find(load(), email);
+    if (cur && confirmedStream(cur)) { ensureProfile(cur); return cur; }
+    // Fallbacks if the account document is missing: the registry
+    // mirror and the admin override can still hold the registration.
+    try {
+      var reg = await fsGet("reduogRegistry/" + encodeURIComponent(sess.uid), sess);
+      if (reg.data && reg.data.account) {
+        var db2 = load(); var a2 = find(db2, email);
+        if (!a2) { a2 = newAccount(email, "firebase"); db2.accounts.push(a2); }
+        mergeAccount(a2, reg.data.account, reg.updatedAt);
+        ensureProfile(a2); save(db2);
+        cur = find(load(), email);
+        if (cur && confirmedStream(cur)) return cur;
+      }
+      var ov = await fsGet(overrideDocPath(email), sess);
+      if (ov.data && ov.data.override) {
+        var db3 = load(); var a3 = find(db3, email);
+        if (a3) { await applyOverride(db3, a3, ov.data.override); ensureProfile(a3); save(db3); }
+        cur = find(load(), email);
+        if (cur && confirmedStream(cur)) return cur;
+      }
+    } catch (e) {}
+    return null;
+  }
+  // Pull (merge newest, union progress/notes/chats/mock — nothing
+  // local is lost) then push the merged state, clearing the durable
+  // offline queue. Runs automatically on launch, login, internet
+  // returning and returning to the app; throttled when nothing is
+  // queued so normal use is never interrupted.
+  async function syncStudentNow(email, force) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return false;
+    var st = syncState[email] || (syncState[email] = {});
+    if (st.syncing) return st.syncing;
+    var pending = metaFor(email).pendingSync;
+    if (!force && !pending && st.lastSyncNowAt && Date.now() - st.lastSyncNowAt < 5 * 60 * 1000) return true;
+    st.syncing = (async function () {
+      try {
+        var sess = await fbSessionFor(email, false);
+        if (!sess) { markPendingSync(email); return false; }
+        await withTimeout(ensureStudentSync(load(), email, true), 25000);
+        var afterSync = find(load(), email);
+        if (afterSync && afterSync.role !== "admin" && !confirmedStream(afterSync)) {
+          await withTimeout(fetchConfirmedStream(email), 25000);
+        }
+        var ok = await withTimeout(studentPush(email), 15000);
+        presenceHeartbeat(email, true).catch(function () {});
+        checkAnnouncements(email, false).catch(function () {});
+        st.lastSyncNowAt = Date.now();
+        refreshUi();
+        return !!ok;
+      } catch (e) { markPendingSync(email); return false; }
+      finally { st.syncing = null; }
+    })();
+    return st.syncing;
+  }
+
+  // ---- admin cloud registry / files / overrides ----
+  function adminOverrides(db) {
+    if (!db.adminOverrides) db.adminOverrides = {};
+    return db.adminOverrides;
+  }
+  function recordOverride(db, email, patch) {
+    overrideGeneration++;
+    var all = adminOverrides(db);
+    var cur = all[email] || {};
+    // Monotonic: a tap on a device whose clock is behind the last
+    // override still wins over that older copy everywhere.
+    Object.assign(cur, patch,
+      { updatedAt: Math.max(Date.now(), (cur.updatedAt || 0) + 1) });
+    if (isAutoUnlockEmail(email)) {
+      cur.unlockAll = true;
+      cur.unlockAllAt = Math.max(cur.unlockAllAt || 0, AUTO_UNLOCK_AT);
+    }
+    all[email] = cur;
+    return cur;
+  }
+  // Publish the unlock/lock state to the doc the student's phone
+  // reads live, immediately and in tap order. Each run re-reads the
+  // latest saved state at write time, so a slow earlier write can
+  // never land after — and undo — a newer Lock back / Unlock all.
+  // The old per-student override doc (reduogAdmin/overrides/{email})
+  // never worked live, verified against Firebase 2026-12-16: the
+  // admin write is rejected (400 INVALID_ARGUMENT — document name
+  // with the email) and the student read is denied (403), so a tap
+  // flipped only the admin's own screen. Lock state therefore rides
+  // in reduogAdmin/files (unlockStates), the student-readable doc
+  // announcements already use: student read verified 200.
+  var overridePublishChains = {};
+  // One student-readable document per student, keyed by the email
+  // hash (never the email itself): lock/unlock, block/unban, profile
+  // edits, password reset and delete reach that student's every
+  // window/browser/APK on the 2-second live check. The old path
+  // reduogAdmin/overrides/{email} was not a valid document path.
+  function overrideDocPath(email) {
+    return "reduogAdmin/override-" + unlockKey(email);
+  }
+  async function publishOverrideDoc(db, email, sess) {
+    var ov = adminOverrides(db)[email];
+    if (!ov || !sess) return true;
+    var hash = hashStr(JSON.stringify(ov));
+    var published = lsJSON("reduog-override-published-v1", {});
+    if (published[email] === hash) return true;
+    var ok = await fsPatch(overrideDocPath(email), sess,
+      { override: ov }, Math.max(Date.now(), ov.updatedAt || 0));
+    if (ok) {
+      published = lsJSON("reduog-override-published-v1", {});
+      published[email] = hash;
+      lsSet("reduog-override-published-v1", JSON.stringify(published));
+    }
+    return ok;
+  }
+  async function publishChangedOverrides(db, sess) {
+    var emails = Object.keys(adminOverrides(db));
+    if (!emails.length) return true;
+    var results = await mapBatch(emails, 5, function (email) {
+      return publishOverrideDoc(db, email, sess).catch(function () { return false; });
+    });
+    return results.every(Boolean);
+  }
+  function publishOverrideNow(email) {
+    email = String(email || "").toLowerCase();
+    if (!email) return Promise.resolve(false);
+    var run = async function () {
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) { scheduleAdminPush(); return false; }
+      var db = load();
+      var results = await Promise.all([
+        publishAnnouncements(db, sess).catch(function () { return false; }),
+        publishOverrideDoc(db, email, sess).catch(function () { return false; })
+      ]);
+      var ok = results.every(Boolean);
+      if (!ok) scheduleAdminPush();
+      return ok;
+    };
+    var prev = overridePublishChains[email] || Promise.resolve();
+    var next = prev.then(run, run);
+    overridePublishChains[email] = next;
+    return next;
+  }
+  function queueOverridePublish(email) {
+    var target = String(email || "").toLowerCase();
+    setTimeout(function () { publishOverrideNow(target).catch(function () {}); }, 0);
+  }
+  function registrySnapshot(a, db) {
+    var snap = accountSnapshot(a);
+    snap.attempts = (snap.attempts || []).slice(0, 500);
+    snap.activity = (snap.activity || []).slice(0, 100);
+    var ex = readExtras(a.email);
+    snap.mockHistory = ex.mockHistory;
+    snap.notes = adminNotesOut(ex.notes);
+    snap.chats = adminChatsOut(ex.chats);
+    return snap;
+  }
+  async function mergeAdminFiles(db, filesMeta, sess, prefix) {
+    if (!db.fileDeleted) db.fileDeleted = {};
+    for (var i = 0; i < (filesMeta || []).length; i++) {
+      var meta = filesMeta[i];
+      if (!meta || db.fileDeleted[meta.id]) continue;
+      var existing = db.files.find(function (f) { return f.id === meta.id; });
+      if (existing && existing.url) continue;
+      var doc = await fsGet(prefix + "file-" + meta.id, sess);
+      var file = doc.data && doc.data.file ? doc.data.file : meta;
+      if (!file || !file.url) continue;
+      if (existing) Object.assign(existing, clone(file));
+      else db.files.push(clone(file));
+      db.nextFileId = Math.max(db.nextFileId || 1, Number(file.id || 0) + 1);
+    }
+    db.files.sort(function (x, y) { return String(y.createdAt || "").localeCompare(String(x.createdAt || "")); });
+  }
+  // ---- Admin announcements / AD + student presence ----
+  // Admin sends an announcement (text, warning/info, optional image or
+  // PDF) to all students, one stream, or ONE single student (a personal
+  // notification). Every AD is view-once and carries an expiry date
+  // (2 days by default, admin can pick another length or exact date):
+  // after that date a student who has not seen it never receives it.
+  // It is saved permanently in
+  // Firebase: metadata in the student-readable reduogAdmin/files doc
+  // (the same doc that already carries the public library file list),
+  // attachment bytes in reduogAdmin/file-<id>-<chunk> docs (each well
+  // under the Firestore 1MiB document cap), and the full history in
+  // the admin's own cloud state. A student who was offline when it was
+  // sent fetches it when they next come online / sign in and sees it
+  // full screen once only: a 15-second countdown runs first, then an
+  // X close sign appears; tapping X closes it, and if X is not tapped
+  // within another 15 seconds it exits by itself (30 seconds max).
+  // An optional link (Telegram, YouTube, Facebook, WhatsApp, website)
+  // shows as a labelled button at the bottom of the AD; tapping it
+  // opens the link externally and never changes the countdown or
+  // seen recording. For one-student ADs the link rides inside the
+  // encrypted payload, exactly like the title and text.
+  // Seen is marked on the account (synced to Firebase) and on this
+  // device only when the first countdown finishes (the X appears):
+  // refreshing/closing before that shows the AD again next open and
+  // does not count as seen. After seen, it never repeats.
+  // Expiring an announcement
+  // removes it from the student-readable active list at once, so
+  // students who have not seen it yet never receive it.
+  var ANN_SEEN_PREFIX = "reduog-ann-seen-v1:";
+  var ANN_CHUNK = 400000;
+  var annState = { checking: false, showing: false, queue: [], lastCheckAt: 0 };
+  function announcementsOf(db) {
+    if (!db.announcements) db.announcements = [];
+    return db.announcements;
+  }
+  function annTarget(v) {
+    return v === "natural" || v === "social" || v === "single" ? v : "all";
+  }
+  // A single-student AD never puts that student's email in the
+  // student-readable doc: only this hashed key travels, and each
+  // student matches it against their own email (same trick as the
+  // unlock states). The plain email/name stay in the admin history.
+  function annTargetKey(email) {
+    return hashStr("ann-target:" + String(email || "").toLowerCase());
+  }
+  function annExpiredByDate(a) {
+    return !!(a && a.expiresAt && Date.now() >= a.expiresAt);
+  }
+  // Stamp publish time + expiry date together: the length counts from
+  // the moment students can first see it, even if publishing was queued.
+  function annPublishStamp(ann) {
+    ann.publishedAt = Date.now();
+    if (ann.expireAtChosen) ann.expiresAt = ann.expireAtChosen;
+    else if (ann.expireDurationMs) ann.expiresAt = ann.publishedAt + ann.expireDurationMs;
+    ann.updatedAt = Date.now();
+  }
+  function annKind(v) { return v === "warning" || v === "info" ? v : "announcement"; }
+  // Optional AD link button: the admin may attach one link (Telegram,
+  // YouTube, Facebook, WhatsApp, a website...) with a button label.
+  // The student AD shows a clear tappable button with that label at
+  // the bottom; tapping opens the link in a new tab/app and never
+  // touches the countdown or the seen rule. Only http/https links
+  // with a real host are accepted — anything else is refused at send
+  // time and ignored at show time, so a bad link can never render.
+  function annLinkUrl(v) {
+    var raw = String(v || "").trim().slice(0, 500);
+    if (!raw || /\s/.test(raw)) return "";
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(raw)) raw = "https://" + raw;
+    try {
+      var u = new URL(raw);
+      if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+      if (!u.hostname || u.hostname.indexOf(".") < 0) return "";
+      return u.href;
+    } catch (e) { return ""; }
+  }
+  // Social-media placeholder style: label, icon and button colour are
+  // detected from the link's domain; the admin's own label wins.
+  function annLinkBrand(url) {
+    var host = "";
+    try { host = new URL(String(url || "")).hostname.toLowerCase(); } catch (e) {}
+    if (host === "t.me" || /(^|\.)telegram\./.test(host))
+      return { label: "Telegram", icon: "\u2708\uFE0F", color: "#229ED9" };
+    if (host === "youtu.be" || /(^|\.)youtube\./.test(host))
+      return { label: "YouTube", icon: "\u25B6\uFE0F", color: "#E62117" };
+    if (host === "fb.com" || host === "fb.watch" || /(^|\.)facebook\./.test(host))
+      return { label: "Facebook", icon: "f", color: "#1877F2" };
+    if (host === "wa.me" || /(^|\.)whatsapp\./.test(host))
+      return { label: "WhatsApp", icon: "\u260E\uFE0F", color: "#128C7E" };
+    if (/(^|\.)instagram\./.test(host))
+      return { label: "Instagram", icon: "\uD83D\uDCF7", color: "#C13584" };
+    if (/(^|\.)tiktok\./.test(host))
+      return { label: "TikTok", icon: "\u266A", color: "#161823" };
+    if (host === "x.com" || /(^|\.)twitter\./.test(host))
+      return { label: "X", icon: "\uD835\uDD4F", color: "#000000" };
+    return { label: "Open link", icon: "\uD83D\uDD17", color: "#0E5A41" };
+  }
+  function annLinkLabel(url, label) {
+    var clean = String(label || "").trim().slice(0, 40);
+    return clean || annLinkBrand(url).label;
+  }
+  // Single-student notifications are encrypted (AES-GCM) with a key
+  // derived from that student's own Firebase uid + email, which only
+  // their signed-in app (and the admin registry) knows. The shared
+  // student-readable doc therefore carries only ciphertext for them:
+  // title, text, file name and attachment bytes are unreadable to
+  // every other student, even though delivery rides the same doc.
+  function annB64(bytes) {
+    var s = "";
+    for (var i = 0; i < bytes.length; i += 32768) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+    }
+    return btoa(s);
+  }
+  function annUnb64(str) {
+    var bin = atob(str), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function annCryptoKey(uid, email) {
+    var digest = await crypto.subtle.digest("SHA-256",
+      new TextEncoder().encode("reduog-ann-v1:" + uid + ":" +
+        String(email || "").toLowerCase()));
+    return crypto.subtle.importKey("raw", digest, "AES-GCM", false,
+      ["encrypt", "decrypt"]);
+  }
+  async function annEncrypt(uid, email, plain) {
+    var key = await annCryptoKey(uid, email);
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv },
+      key, new TextEncoder().encode(String(plain)));
+    var out = new Uint8Array(12 + cipher.byteLength);
+    out.set(iv); out.set(new Uint8Array(cipher), 12);
+    return annB64(out);
+  }
+  async function annDecrypt(uid, email, packed) {
+    var raw = annUnb64(packed);
+    var key = await annCryptoKey(uid, email);
+    var plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.subarray(0, 12) }, key, raw.subarray(12));
+    return new TextDecoder().decode(plain);
+  }
+  function annStudentMeta(a) {
+    var single = annTarget(a.target) === "single";
+    return { id: a.id,
+      title: single ? "" : (a.title || ""), text: single ? "" : (a.text || ""),
+      enc: single ? (a.enc || "") : "", kind: annKind(a.kind),
+      target: annTarget(a.target),
+      targetKey: annTarget(a.target) === "single"
+        ? (a.targetKey || (a.targetEmail ? annTargetKey(a.targetEmail) : "")) : "",
+      expiresAt: a.expiresAt || 0, viewOnce: true, createdAt: a.createdAt || 0,
+      publishedAt: a.publishedAt || 0, fileName: single ? "" : (a.fileName || ""),
+      mimeType: a.mimeType || "", sizeBytes: a.sizeBytes || 0,
+      chunkCount: a.chunkCount || 0, previewMimeType: a.previewMimeType || "",
+      previewChunkCount: a.previewChunkCount || 0,
+      linkUrl: single ? "" : annLinkUrl(a.linkUrl),
+      linkLabel: single || !annLinkUrl(a.linkUrl) ? ""
+        : annLinkLabel(a.linkUrl, a.linkLabel) };
+  }
+  function annActiveMeta(db) {
+    return announcementsOf(db)
+      .filter(function (a) {
+        return a.status === "active" && a.publishedAt && !annExpiredByDate(a);
+      })
+      .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); })
+      .map(annStudentMeta);
+  }
+  function unlockKey(email) { return hashStr("unlock:" + String(email || "").toLowerCase()); }
+  function unlockEntryFor(states, email) {
+    var entry = states && states[unlockKey(email)];
+    return entry && typeof entry.unlockAll === "boolean" ? entry : null;
+  }
+  // Every student's exact lock state, newest tap wins. Keyed by a
+  // hash of the email: a student reads only their own entry and the
+  // shared doc never lists student emails.
+  function unlockStatesPayload(db) {
+    var out = {};
+    var ovs = adminOverrides(db);
+    Object.keys(ovs).forEach(function (email) {
+      var ov = ovs[email];
+      if (ov && typeof ov.unlockAll === "boolean") {
+        out[unlockKey(email)] = { unlockAll: ov.unlockAll, unlockAllAt: ov.unlockAllAt || 0 };
+      }
+    });
+    (db.accounts || []).forEach(function (a) {
+      if (a.role === "admin" || !(a.unlockAllAt > 0)) return;
+      var k = unlockKey(a.email);
+      if (!out[k] || (a.unlockAllAt || 0) > (out[k].unlockAllAt || 0)) {
+        out[k] = { unlockAll: effectiveUnlockAll(a), unlockAllAt: a.unlockAllAt || 0 };
+      }
+    });
+    // Always publish this Gmail as unlocked (hashed key, own stream
+    // only in the UI), even before an admin device has pulled the
+    // account or if an older device published a lock for it.
+    var autoKey = unlockKey(AUTO_UNLOCK_EMAIL);
+    out[autoKey] = { unlockAll: true,
+      unlockAllAt: Math.max((out[autoKey] && out[autoKey].unlockAllAt) || 0, AUTO_UNLOCK_AT) };
+    return out;
+  }
+  // Force APK update (admin control): when ON, the offline APK is
+  // locked full-screen until it updates to the latest website
+  // version. The website is NEVER locked. State rides in the
+  // student-readable reduogAdmin/files doc (same live channel as
+  // lock/unlock + AD), newest updatedAt wins everywhere.
+  function normalizeApkForce(v) {
+    if (!v || typeof v.enabled !== "boolean") return null;
+    return { enabled: v.enabled,
+      requiredBuild: String(v.requiredBuild || ""),
+      updatedAt: Number(v.updatedAt || 0) };
+  }
+  function adoptApkForce(db, incoming) {
+    var next = normalizeApkForce(incoming);
+    if (!next) return false;
+    var cur = normalizeApkForce(db && db.apkForceUpdate);
+    if (!cur || next.updatedAt > cur.updatedAt) {
+      if (db) db.apkForceUpdate = next;
+      lsSet("reduog-apk-force-v1", JSON.stringify(next));
+      return true;
+    }
+    return false;
+  }
+  function annFilesPayload(db) {
+    var filesMeta = db.files.map(function (f) {
+      return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
+        fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
+    });
+    return { filesMeta: filesMeta, fileDeleted: db.fileDeleted || {},
+      nextFileId: db.nextFileId || 1, announcements: annActiveMeta(db),
+      unlockStates: unlockStatesPayload(db),
+      apkForceUpdate: normalizeApkForce(db.apkForceUpdate) };
+  }
+  async function publishAnnouncements(db, sess) {
+    if (!sess) return false;
+    var payload = annFilesPayload(db);
+    // A stale admin device must never wipe lock states it has not
+    // pulled yet: merge the published states back in, newest tap
+    // (unlockAllAt) winning per student.
+    try {
+      var existing = await fsGet("reduogAdmin/files", sess);
+      var prevForce = normalizeApkForce(existing.data && existing.data.apkForceUpdate);
+      if (prevForce && (!payload.apkForceUpdate ||
+          prevForce.updatedAt > payload.apkForceUpdate.updatedAt)) {
+        payload.apkForceUpdate = prevForce;
+      }
+      var prev = existing.data && existing.data.unlockStates;
+      if (prev) Object.keys(prev).forEach(function (k) {
+        var cur = payload.unlockStates[k];
+        if (k === unlockKey(AUTO_UNLOCK_EMAIL)) {
+          payload.unlockStates[k] = { unlockAll: true,
+            unlockAllAt: Math.max((cur && cur.unlockAllAt) || 0,
+              prev[k].unlockAllAt || 0, AUTO_UNLOCK_AT) };
+          return;
+        }
+        if (!cur || (prev[k].unlockAllAt || 0) > (cur.unlockAllAt || 0)) {
+          payload.unlockStates[k] = prev[k];
+        }
+      });
+    } catch (e) {}
+    return fsPatch("reduogAdmin/files", sess, payload, Date.now());
+  }
+  function annChunks(dataBase64) {
+    var out = [];
+    var s = String(dataBase64 || "");
+    for (var i = 0; i * ANN_CHUNK < s.length; i++) out.push(s.slice(i * ANN_CHUNK, (i + 1) * ANN_CHUNK));
+    return out;
+  }
+  async function writeAnnChunks(sess, ann, dataBase64, suffix, mimeType, fileName) {
+    var parts = annChunks(dataBase64);
+    for (var i = 0; i < parts.length; i++) {
+      var ok = await fsPatch("reduogAdmin/file-" + ann.id + suffix + "-" + i, sess,
+        { announcementId: ann.id, index: i, total: parts.length,
+          mimeType: mimeType || "", fileName: fileName || "", chunk: parts[i] }, Date.now());
+      if (!ok) return false;
+    }
+    return true;
+  }
+  async function readAnnChunks(sess, ann, suffix, count) {
+    if (!count) return "";
+    var idx = [];
+    for (var i = 0; i < count; i++) idx.push(i);
+    var docs = await mapBatch(idx, 4, function (n) {
+      return fsGet("reduogAdmin/file-" + ann.id + suffix + "-" + n, sess);
+    });
+    var out = "";
+    for (var j = 0; j < docs.length; j++) {
+      if (!docs[j].data || typeof docs[j].data.chunk !== "string") return null;
+      out += docs[j].data.chunk;
+    }
+    return out;
+  }
+  function mergeAnnouncements(db, list) {
+    if (!Array.isArray(list)) return;
+    var all = announcementsOf(db);
+    list.forEach(function (src) {
+      if (!src || !src.id) return;
+      var cur = all.find(function (a) { return a.id === src.id; });
+      if (!cur) { all.push(clone(src)); return; }
+      var keepTargetEmail = cur.targetEmail, keepTargetName = cur.targetName,
+        keepTargetUid = cur.targetUid, keepEnc = cur.enc,
+        keepLinkUrl = cur.linkUrl, keepLinkLabel = cur.linkLabel;
+      // Expired always wins over active (an expire must never undo),
+      // otherwise the newer record wins.
+      if (src.status === "expired" && cur.status !== "expired") {
+        Object.assign(cur, clone(src));
+      } else if ((src.updatedAt || 0) > (cur.updatedAt || 0) && cur.status !== "expired") {
+        Object.assign(cur, clone(src));
+      } else {
+        if (!cur.thumbDataUrl && src.thumbDataUrl) cur.thumbDataUrl = src.thumbDataUrl;
+        if (!cur.publishedAt && src.publishedAt) cur.publishedAt = src.publishedAt;
+        if (!cur.expiresAt && src.expiresAt) cur.expiresAt = src.expiresAt;
+        if (!cur.linkUrl && src.linkUrl) { cur.linkUrl = src.linkUrl; cur.linkLabel = src.linkLabel || cur.linkLabel; }
+      }
+      if (!cur.targetEmail && keepTargetEmail) cur.targetEmail = keepTargetEmail;
+      if (!cur.targetName && keepTargetName) cur.targetName = keepTargetName;
+      if (!cur.targetUid && keepTargetUid) cur.targetUid = keepTargetUid;
+      if (!cur.enc && keepEnc) cur.enc = keepEnc;
+      if (!cur.linkUrl && keepLinkUrl) { cur.linkUrl = keepLinkUrl; cur.linkLabel = keepLinkLabel; }
+    });
+    all.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
+    db.announcements = all.slice(0, 100);
+  }
+  // Queued announcements whose attachment already reached Firebase
+  // only need the metadata publish, which retries by itself.
+  function finalizeQueuedAnnouncements(db) {
+    announcementsOf(db).forEach(function (a) {
+      if (a.status === "queued" && a.chunksWritten) {
+        a.status = "active";
+        if (!a.publishedAt) annPublishStamp(a);
+        a.publishPending = false;
+        a.updatedAt = Date.now();
+      }
+    });
+  }
+  function annSeenLocal(email) {
+    var v = lsJSON(ANN_SEEN_PREFIX + email, []);
+    return Array.isArray(v) ? v : [];
+  }
+  function annHasSeen(a, email, id) {
+    if (a && a.announcementSeen && a.announcementSeen[id]) return true;
+    return annSeenLocal(email).indexOf(id) >= 0;
+  }
+  function markAnnSeen(email, id) {
+    try {
+      var seen = annSeenLocal(email);
+      if (seen.indexOf(id) < 0) { seen.push(id); lsSet(ANN_SEEN_PREFIX + email, JSON.stringify(seen.slice(-200))); }
+    } catch (e) {}
+    try {
+      var db = load();
+      var a = find(db, email);
+      if (a) {
+        if (!a.announcementSeen) a.announcementSeen = {};
+        a.announcementSeen[id] = Date.now();
+        a.lastSeenAt = Date.now();
+        a.onlineUntil = Date.now() + 90000;
+        a.syncUpdatedAt = Date.now();
+        save(db);
+      }
+    } catch (e) {}
+    scheduleStudentPush(email);
+  }
+  function annEligibleFor(a, ann) {
+    if (!a || a.role === "admin" || a.blocked) return false;
+    // Past its expiry date: never delivered, seen or not.
+    if (annExpiredByDate(ann)) return false;
+    var target = annTarget(ann.target);
+    if (target === "single") {
+      // Only that one student — matched by hashed key so the shared
+      // doc never names them. Works the same on website and APK.
+      if (ann.targetKey) return ann.targetKey === annTargetKey(a.email);
+      return !!ann.targetEmail &&
+        String(ann.targetEmail).toLowerCase() === String(a.email || "").toLowerCase();
+    }
+    // Sent to the students who had an account when it was published;
+    // a brand-new sign-up afterwards does not get old announcements.
+    if (ann.publishedAt && a.createdAt && Date.parse(a.createdAt) > ann.publishedAt) return false;
+    if (target === "all") return true;
+    var stream = confirmedStream(a) || validStream(a.profile && a.profile.stream);
+    return stream === target;
+  }
+  async function fetchActiveAnnouncements(sess) {
+    var doc = await fsGet("reduogAdmin/files", sess);
+    if (!doc.data) return null;
+    return Array.isArray(doc.data.announcements) ? doc.data.announcements : [];
+  }
+  function validStudentSession(email) {
+    try {
+      var db = load();
+      var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      if (!sess || sess.email !== email || sess.exp < Date.now()) return null;
+      var a = find(db, email);
+      if (!a || a.role === "admin" || a.blocked) return null;
+      return a;
+    } catch (e) { return null; }
+  }
+  async function queueAnnouncements(email, sess, list) {
+    if (annState.showing || !Array.isArray(list)) return;
+    var a = validStudentSession(email);
+    if (!a) return;
+    annState.queue = list
+      .filter(function (ann) { return annEligibleFor(a, ann) && !annHasSeen(a, email, ann.id); })
+      .sort(function (x, y) { return (x.publishedAt || 0) - (y.publishedAt || 0); });
+    if (annState.queue.length) await showNextAnnouncement(email, sess);
+  }
+  function localActiveAnnouncements() {
+    return announcementsOf(load())
+      .filter(function (a) {
+        return a.status === "active" && a.publishedAt && !annExpiredByDate(a);
+      })
+      .map(function (a) {
+        var meta = annStudentMeta(a);
+        meta._local = true;
+        return meta;
+      });
+  }
+  // Same-browser AD: the admin window and this student window share
+  // the on-device copy, so a just-sent announcement shows here at
+  // once — the cloud copy still delivers it to every other browser.
+  async function checkLocalAnnouncements(email) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL || annState.showing) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (!liveLeader(email)) return;
+    var list = localActiveAnnouncements();
+    if (!list.length) return;
+    var sess = await fbSessionFor(email, false).catch(function () { return null; });
+    await queueAnnouncements(email, sess, list);
+  }
+  async function checkAnnouncements(email, force) {
+    return checkStudentLive(email, force);
+  }
+  function annEl(tag, css, text) {
+    var el = document.createElement(tag);
+    if (css) el.style.cssText = css;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  async function showNextAnnouncement(email, sess) {
+    if (annState.showing) return;
+    var ann = annState.queue.shift();
+    if (!ann) return;
+    annState.showing = true;
+    var a = validStudentSession(email);
+    if (!a || !annEligibleFor(a, ann) || annHasSeen(a, email, ann.id)) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
+    // Re-check the active list right before showing: if the admin
+    // expired it while this student was offline / queued, a student
+    // who has not seen it must never receive it.
+    var fresh = ann._local
+      ? localActiveAnnouncements()
+      : await fetchActiveAnnouncements(sess).catch(function () { return null; });
+    if (!fresh) {
+      annState.queue.unshift(ann);
+      annState.showing = false;
+      return;
+    }
+    var still = fresh.find(function (x) { return x.id === ann.id; });
+    if (!still) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
+    ann = still;
+    if (ann.enc) {
+      // Personal notification: only this student's own account can
+      // open it. Without their cloud session yet, wait — never mark
+      // seen, never show ciphertext.
+      try {
+        if (!sess || !sess.uid) throw new Error("no-session");
+        var opened = JSON.parse(await annDecrypt(sess.uid, email, ann.enc));
+        ann = Object.assign({}, ann, { title: opened.title || "",
+          text: opened.text || "", fileName: opened.fileName || "",
+          linkUrl: opened.linkUrl || "", linkLabel: opened.linkLabel || "" });
+      } catch (e) {
+        annState.queue.unshift(ann);
+        annState.showing = false;
+        annState.lastCheckAt = 0;
+        setTimeout(function () { checkAnnouncements(email, true); },
+          cloudRetryDelay(15000));
+        return;
+      }
+    }
+    // Prepare the attachment before the countdown starts, so the full
+    // countdown is the announcement itself, not a loading spinner.
+    var mediaUrl = "", blobUrl = "", isPdf = ann.mimeType === "application/pdf";
+    try {
+      if (!sess) {
+        // Same-browser announcement before cloud sign-in finished:
+        // show the exact text now; the attachment follows the cloud
+        // copy on other devices.
+      } else if (ann.previewChunkCount) {
+        var prev = await readAnnChunks(sess, ann, "-p", ann.previewChunkCount);
+        if (prev == null) throw new Error("preview");
+        if (ann.enc) prev = await annDecrypt(sess.uid, email, prev);
+        mediaUrl = "data:" + (ann.previewMimeType || "image/jpeg") + ";base64," + prev;
+        isPdf = false;
+      } else if (ann.chunkCount && !isPdf) {
+        var img = await readAnnChunks(sess, ann, "", ann.chunkCount);
+        if (img == null) throw new Error("image");
+        if (ann.enc) img = await annDecrypt(sess.uid, email, img);
+        mediaUrl = "data:" + (ann.mimeType || "image/jpeg") + ";base64," + img;
+      } else if (ann.chunkCount && isPdf) {
+        var pdf = await readAnnChunks(sess, ann, "", ann.chunkCount);
+        if (pdf == null) throw new Error("pdf");
+        if (ann.enc) pdf = await annDecrypt(sess.uid, email, pdf);
+        var bin = atob(pdf);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      }
+      if (mediaUrl) {
+        await new Promise(function (resolve, reject) {
+          var im = new Image();
+          im.onload = function () { resolve(); };
+          im.onerror = reject;
+          im.src = mediaUrl;
+        });
+      }
+    } catch (e) {
+      // Attachment could not be fetched: do not mark seen, retry when
+      // the connection is back so the student still gets it once.
+      annState.queue.unshift(ann);
+      annState.showing = false;
+      annState.lastCheckAt = 0;
+      setTimeout(function () { checkAnnouncements(email, true); }, cloudRetryDelay(30000));
+      return;
+    }
+    if (annExpiredByDate(ann)) {
+      annState.showing = false;
+      return showNextAnnouncement(email, sess);
+    }
+    var kind = annKind(ann.kind);
+    var accent = kind === "warning" ? "#E8A33D" : kind === "info" ? "#38BDF8" : "#2EAF6E";
+    var kindLabel = kind === "warning" ? "⚠️ Warning" : kind === "info" ? "ℹ️ Information" : "📣 Announcement";
+    var singleForMe = annTarget(ann.target) === "single";
+    if (singleForMe) kindLabel = "🔔 Notification";
+    var overlay = annEl("div",
+      "position:fixed;inset:0;z-index:2147483000;background:#0B100D;color:#EDF4EF;" +
+      "display:flex;flex-direction:column;font-family:Nunito,system-ui,sans-serif;" +
+      "padding-top:env(safe-area-inset-top,0px);padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))");
+    overlay.setAttribute("role", "alertdialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", ann.title || kindLabel);
+    overlay.tabIndex = -1;
+    var barWrap = annEl("div", "height:6px;background:rgba(255,255,255,.14);flex:none");
+    var bar = annEl("div", "height:100%;width:100%;background:" + accent);
+    barWrap.appendChild(bar);
+    overlay.appendChild(barWrap);
+    var head = annEl("div",
+      "display:flex;align-items:center;gap:10px;padding:12px 16px;flex:none");
+    head.appendChild(annEl("span",
+      "background:" + accent + ";color:#101613;font-weight:900;border-radius:999px;padding:5px 12px;font-size:14px",
+      kindLabel));
+    if (singleForMe) {
+      head.appendChild(annEl("span",
+        "background:rgba(255,255,255,.12);color:#EDF4EF;font-weight:900;border-radius:999px;padding:5px 12px;font-size:14px;white-space:nowrap",
+        "👁️ View once"));
+    }
+    head.appendChild(annEl("span", "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800;color:#A3B8AB;font-size:14px",
+      singleForMe ? "From Remedial UOG 2019 · only for you" : "From Remedial UOG 2019"));
+    var count = annEl("span",
+      "font-weight:900;font-size:16px;background:rgba(255,255,255,.1);border-radius:999px;padding:5px 12px",
+      "15s");
+    count.setAttribute("aria-label",
+      "You can close this announcement in 15 seconds");
+    head.appendChild(count);
+    // X close sign: hidden during the first 15-second countdown, shown
+    // when it ends. Tapping it closes the AD at once; if it is not
+    // tapped within another 15 seconds the AD exits by itself.
+    var closeBtn = annEl("button",
+      "display:none;align-items:center;justify-content:center;width:44px;height:44px;" +
+      "border:0;border-radius:999px;background:rgba(255,255,255,.14);color:#EDF4EF;" +
+      "font-size:22px;font-weight:900;line-height:1;cursor:pointer;flex:none",
+      "✕");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Close announcement");
+    head.appendChild(closeBtn);
+    overlay.appendChild(head);
+    var mediaBox = null;
+    if (mediaUrl || blobUrl) {
+      mediaBox = annEl("div",
+        "flex:1;min-height:0;display:flex;align-items:center;justify-content:center;" +
+        "overflow:auto;background:#E8ECE9;margin:0 12px;border-radius:18px");
+      if (mediaUrl) {
+        var pic = annEl("img", "max-width:100%;max-height:100%;object-fit:contain;display:block");
+        pic.src = mediaUrl;
+        pic.alt = ann.title || ann.fileName || "Announcement image";
+        mediaBox.appendChild(pic);
+      }
+      overlay.appendChild(mediaBox);
+    }
+    var textBox = annEl("div",
+      "flex:none;max-height:" + (mediaUrl || blobUrl ? "38%" : "100%") +
+      ";overflow:auto;padding:16px 20px 20px;text-align:" + (mediaUrl || blobUrl ? "left" : "center") +
+      (mediaUrl || blobUrl ? "" : ";flex:1;display:flex;flex-direction:column;justify-content:center"));
+    if (ann.title) {
+      textBox.appendChild(annEl("h2",
+        "margin:0 0 8px;font-size:26px;line-height:1.2;font-weight:900", ann.title));
+    }
+    if (ann.text) {
+      var body = annEl("p",
+        "margin:0;font-size:18px;line-height:1.55;font-weight:700;white-space:pre-wrap;word-break:break-word",
+        ann.text);
+      textBox.appendChild(body);
+    }
+    if (ann.fileName) {
+      textBox.appendChild(annEl("p",
+        "margin:10px 0 0;font-size:14px;font-weight:800;color:#A3B8AB",
+        "📎 " + ann.fileName));
+    }
+    overlay.appendChild(textBox);
+    var adLinkUrl = annLinkUrl(ann.linkUrl);
+    if (adLinkUrl) {
+      var adBrand = annLinkBrand(adLinkUrl);
+      var adLinkText = annLinkLabel(adLinkUrl, ann.linkLabel);
+      var linkWrap = annEl("div",
+        "flex:none;padding:4px 16px 16px");
+      var linkBtn = annEl("a",
+        "display:flex;align-items:center;justify-content:center;gap:10px;" +
+        "min-height:58px;padding:14px 22px;border-radius:999px;background:" +
+        adBrand.color + ";color:#FFFFFF;font-size:18px;font-weight:900;" +
+        "text-decoration:none;text-align:center;word-break:break-word;" +
+        "box-shadow:0 10px 28px rgba(0,0,0,.35)");
+      linkBtn.href = adLinkUrl;
+      linkBtn.target = "_blank";
+      linkBtn.rel = "noopener noreferrer";
+      linkBtn.setAttribute("aria-label", adLinkText + " (opens in a new tab)");
+      var linkIcon = annEl("span", "flex:none;font-size:20px;line-height:1", adBrand.icon);
+      linkIcon.setAttribute("aria-hidden", "true");
+      linkBtn.appendChild(linkIcon);
+      linkBtn.appendChild(annEl("span", "min-width:0", adLinkText));
+      var linkArrow = annEl("span", "flex:none;font-size:18px;line-height:1", "\u2197");
+      linkArrow.setAttribute("aria-hidden", "true");
+      linkBtn.appendChild(linkArrow);
+      linkWrap.appendChild(linkBtn);
+      overlay.appendChild(linkWrap);
+    }
+    document.body.appendChild(overlay);
+    try { overlay.focus(); } catch (e) {}
+    var pdfRoot = null;
+    var begin = function () {
+      // NOT seen yet: refreshing/closing during the first countdown
+      // shows this AD again on next open. Seen is recorded only when
+      // the countdown finishes below (X appears / X tapped / auto-exit).
+      var closed = false, tick = null, autoExit = null;
+      var closeAd = function () {
+        if (closed) return;
+        closed = true;
+        if (tick) clearInterval(tick);
+        if (autoExit) clearTimeout(autoExit);
+        try { if (pdfRoot) pdfRoot.unmount(); } catch (e) {}
+        if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        annState.showing = false;
+        if (annState.queue.length) showNextAnnouncement(email, sess);
+      };
+      closeBtn.addEventListener("click", closeAd);
+      // Phase 1: 15-second countdown. The AD does NOT exit when it
+      // ends — the X sign appears instead.
+      var started = Date.now();
+      tick = setInterval(function () {
+        var left = Math.max(0, 15000 - (Date.now() - started));
+        count.textContent = Math.ceil(left / 1000) + "s";
+        bar.style.width = (left / 150) + "%";
+      }, 100);
+      setTimeout(function () {
+        if (closed) return;
+        clearInterval(tick);
+        // Countdown finished: now it counts as seen (account + this
+        // device, synced), so it never repeats — whether the student
+        // then taps X or lets it auto-exit after the second 15s.
+        markAnnSeen(email, ann.id);
+        count.style.display = "none";
+        closeBtn.style.display = "flex";
+        try { closeBtn.focus(); } catch (e) {}
+        // Phase 2: another 15 seconds to tap X; the bar drains again
+        // to show the time left, then the AD exits by itself.
+        var phase2 = Date.now();
+        bar.style.width = "100%";
+        tick = setInterval(function () {
+          var left2 = Math.max(0, 15000 - (Date.now() - phase2));
+          bar.style.width = (left2 / 150) + "%";
+        }, 100);
+        autoExit = setTimeout(closeAd, 15000);
+      }, 15000);
+    };
+    if (blobUrl && mediaBox) {
+      // PDF with no first-page preview: render page 1 with the app's
+      // own PDF viewer, and start the countdown once it is visible.
+      var startedPdf = false;
+      var startOnce = function () { if (!startedPdf) { startedPdf = true; begin(); } };
+      var fallback = function () {
+        if (startedPdf) return;
+        mediaBox.innerHTML = "";
+        var frame = annEl("iframe", "width:100%;height:100%;border:0;background:#fff");
+        frame.src = blobUrl + "#page=1&toolbar=0&navpanes=0&view=FitH";
+        frame.title = ann.title || ann.fileName || "Announcement PDF";
+        mediaBox.appendChild(frame);
+        setTimeout(startOnce, 600);
+      };
+      try {
+        var loadPdf = window.__reduogLoadPdf;
+        Promise.resolve(loadPdf ? loadPdf() : null).then(function () {
+          var Viewer = window.__reduogRealE6 || window.e6;
+          if (!Viewer || !window.D3 || !window.y) { fallback(); return; }
+          var holder = annEl("div", "width:100%;background:#fff");
+          mediaBox.innerHTML = "";
+          mediaBox.appendChild(holder);
+          pdfRoot = window.D3(holder);
+          pdfRoot.render(window.y(Viewer, { src: blobUrl, initialPage: 1,
+            ariaLabel: ann.title || "Announcement PDF",
+            labels: { loading: "Opening the PDF…", loadError: "This PDF could not be opened." } }));
+          var waited = 0;
+          var poll = setInterval(function () {
+            waited += 200;
+            var canvas = holder.querySelector("canvas");
+            if (canvas && canvas.width > 0 && !canvas.hidden) {
+              clearInterval(poll);
+              setTimeout(startOnce, 250);
+            } else if (waited > 6000) {
+              clearInterval(poll);
+              startOnce();
+            }
+          }, 200);
+        }).catch(fallback);
+      } catch (e) { fallback(); }
+    } else {
+      begin();
+    }
+  }
+  // Presence heartbeat: while a student is signed in and the app is
+  // open, a tiny presence doc under their own Firebase account is
+  // refreshed, so the admin panel can show "Online now" and the exact
+  // last-active time. Closing / hiding the app marks them offline.
+  var presenceLastWrite = {};
+  async function presenceHeartbeat(email, online, keepalive) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    var nowMs = Date.now();
+    try {
+      var db = load();
+      var a = find(db, email);
+      if (a && a.role !== "admin") {
+        a.lastSeenAt = nowMs;
+        a.onlineUntil = online ? nowMs + 150000 : nowMs;
+        save(db);
+      }
+    } catch (e) {}
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    // One presence write a minute is plenty (the stamp stays valid
+    // for 150s); writing every 30s from every student burned the
+    // shared write quota for no visible gain. Going offline still
+    // writes at once, unless the cloud gate is paused — the stamp
+    // then simply expires on its own.
+    if (online && nowMs - (presenceLastWrite[email] || 0) < 55000) return;
+    if (cloudPaused()) return;
+    try {
+      var sess = await fbSessionFor(email, false);
+      if (!sess) return;
+      presenceLastWrite[email] = nowMs;
+      await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/presence", sess,
+        { email: email, lastSeenAt: nowMs, onlineUntil: online ? nowMs + 150000 : nowMs },
+        nowMs, !!keepalive);
+    } catch (e) {}
+  }
+
+  // Live unlock/lock check: while a student is signed in and online,
+  // re-read ONLY their own admin override every few seconds, so an
+  // admin Unlock all / Lock back lands on the open screen by itself —
+  // no reload, sign-out or waiting for the next full sync (which is
+  // throttled to 5 minutes). Nothing else is touched: stream, subjects,
+  // progress and every other field stay exactly as they are, and a
+  // stale override older than the last applied one can never re-unlock
+  // a student the admin already locked back.
+  var unlockLiveState = { checking: false, lastAt: 0, tick: 0, filesHash: "",
+    nextAt: 0, lastChangeAt: 0, lastOverrideAt: 0, lastLiveDocAt: 0 };
+  async function checkStudentLive(email, force) {
+    email = String(email || currentSessionEmail() || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL || unlockLiveState.checking) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (cloudPaused()) return;
+    if (!force && Date.now() < unlockLiveState.nextAt) return;
+    if (!liveLeader(email)) return;
+    unlockLiveState.checking = true;
+    unlockLiveState.lastAt = Date.now();
+    unlockLiveState.tick++;
+    // Fast while things are changing (and just after opening), then
+    // a calm pace: lock/unlock, AD and block still land within
+    // seconds, but an idle open app no longer spends the shared
+    // quota that every other student needs to stay live.
+    var pace = (Date.now() - unlockLiveState.lastChangeAt < 120000 ||
+      unlockLiveState.tick <= 15) ? 4000 : 15000;
+    unlockLiveState.nextAt = Date.now() + pace;
+    try {
+      if (!validStudentSession(email)) return;
+      var sess = await fbSessionFor(email, false);
+      if (!sess) {
+        await checkLocalAnnouncements(email).catch(function () {});
+        return;
+      }
+      // One read per tick: the shared files doc carries lock state,
+      // announcements, APK lock and library files. The per-student
+      // override (block/profile/reset) and the own-account live
+      // index change rarely, so they ride along once a minute /
+      // every 20 seconds instead of on every tick.
+      var nowMs = Date.now();
+      var wantOverride = force || nowMs - unlockLiveState.lastOverrideAt > 60000;
+      var wantLiveIndex = force || nowMs - unlockLiveState.lastLiveDocAt > 20000;
+      if (wantOverride) unlockLiveState.lastOverrideAt = nowMs;
+      if (wantLiveIndex) unlockLiveState.lastLiveDocAt = nowMs;
+      var results = await Promise.all([
+        fsGet("reduogAdmin/files", sess),
+        wantOverride ? fsGet(overrideDocPath(email), sess) : Promise.resolve(null),
+        wantLiveIndex
+          ? fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/live", sess)
+          : Promise.resolve(null)
+      ]);
+      var filesDoc = results[0], ovDoc = results[1], liveDoc = results[2];
+      var db = load();
+      var snapshotRaw = lsGet(DB_KEY);
+      var a = find(db, email);
+      if (!a || a.role === "admin") return;
+      var before = JSON.stringify([a.unlockAll, a.unlockAllAt, a.blocked,
+        a.profileUpdatedAt, a.passwordUpdatedAt, db.files.map(function (f) { return f.id; })]);
+      // Admin override first (block/profile/reset/delete/unlock),
+      // then the shared lock state — newest unlockAllAt always wins,
+      // so the screen is exactly locked or exactly unlocked.
+      if (ovDoc && ovDoc.data && ovDoc.data.override) {
+        await applyOverride(db, a, ovDoc.data.override);
+      }
+      var annList = null;
+      if (filesDoc.data) {
+        if (adoptApkForce(db, filesDoc.data.apkForceUpdate)) {
+          saveMerged(db, snapshotRaw);
+          db = load(); a = find(db, email) || a;
+        }
+        try { apkForceEvaluate(); } catch (e) {}
+        var lockEntry = unlockEntryFor(filesDoc.data.unlockStates, email);
+        if (lockEntry && (lockEntry.unlockAllAt || 0) >= (a.unlockAllAt || 0)) {
+          a.unlockAll = lockEntry.unlockAll;
+          a.unlockAllAt = Math.max(a.unlockAllAt || 0, lockEntry.unlockAllAt || 0);
+        }
+        applyAutoUnlock(a);
+        annList = Array.isArray(filesDoc.data.announcements)
+          ? filesDoc.data.announcements : [];
+        var filesHash = hashStr(JSON.stringify(filesDoc.data.filesMeta || []) +
+          JSON.stringify(filesDoc.data.fileDeleted || {}));
+        if (filesHash !== unlockLiveState.filesHash) {
+          unlockLiveState.filesHash = filesHash;
+          if (filesDoc.data.fileDeleted) {
+            db.fileDeleted = mergeDeleted(db.fileDeleted || {}, filesDoc.data.fileDeleted);
+            db.files = db.files.filter(function (f) { return !db.fileDeleted[f.id]; });
+          }
+          if (filesDoc.data.filesMeta && filesDoc.data.filesMeta.length) {
+            await mergeAdminFiles(db, filesDoc.data.filesMeta, sess, "reduogAdmin/");
+          }
+        }
+      }
+      var after = JSON.stringify([a.unlockAll, a.unlockAllAt, a.blocked,
+        a.profileUpdatedAt, a.passwordUpdatedAt, db.files.map(function (f) { return f.id; })]);
+      if (before !== after) {
+        unlockLiveState.lastChangeAt = Date.now();
+        a.syncUpdatedAt = Date.now();
+        saveMerged(db, snapshotRaw);
+        try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
+        refreshUi();
+        scheduleStudentPush(email);
+      }
+      // AD: cloud active list merged with the same-browser copy.
+      var localList = localActiveAnnouncements();
+      var mergedAnn = (annList || []).slice();
+      localList.forEach(function (ann) {
+        if (!mergedAnn.some(function (x) { return x.id === ann.id; })) mergedAnn.push(ann);
+      });
+      if (mergedAnn.length) await queueAnnouncements(email, sess, mergedAnn);
+      // Own account changed on another browser/APK (progress,
+      // profile/settings, notes, chats, mock): pull + merge exact.
+      if (liveDoc && liveDoc.data && liveDoc.data.hashes) {
+        var liveHash = hashStr(JSON.stringify(liveDoc.data));
+        var seenHash = lsGet(liveSeenKey(email));
+        if (seenHash !== liveHash) {
+          lsSet(liveSeenKey(email), liveHash);
+          var meta = metaFor(email);
+          if (seenHash || (liveDoc.updatedAt || 0) > (meta.lastPull || 0) + 2000) {
+            await ensureStudentSync(load(), email, true).catch(function () {});
+            refreshUi();
+          }
+        }
+      }
+    } catch (e) {
+    } finally { unlockLiveState.checking = false; }
+  }
+  async function checkUnlockLive(email) {
+    return checkStudentLive(email, false);
+  }
+
+  // Watermarks start at "just before the panel opened": the full
+  // pull brings every existing student, the live check only needs
+  // what changes from now on — querying from zero re-read the whole
+  // registry (up to 100 documents) on the first tick.
+  var adminLiveState = { checking: false, lastAt: 0, tick: 0, nextAt: 0,
+    registryWatermark: Date.now() - 120000, registryHashes: {},
+    presenceWatermark: Date.now() - 120000, presenceHashes: {},
+    lastPresenceAt: 0, lastAdminDocAt: 0, lastChangeAt: 0 };
+  async function checkAdminLive(force) {
+    if (adminLiveState.checking) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      updateAdminCloudBanner();
+      return;
+    }
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (currentSessionEmail() !== ADMIN_EMAIL) return;
+    if (cloudPaused()) { updateAdminCloudBanner(); return; }
+    if (!force && Date.now() < adminLiveState.nextAt) return;
+    if (!liveLeader(ADMIN_EMAIL)) return;
+    adminLiveState.checking = true;
+    adminLiveState.lastAt = Date.now();
+    // Fast while students are changing (and just after opening),
+    // calmer when the panel is idle — same live feel, half the
+    // shared-quota spend of an all-day open panel.
+    adminLiveState.nextAt = Date.now() +
+      ((Date.now() - adminLiveState.lastChangeAt < 120000 ||
+        adminLiveState.tick <= 15) ? 4000 : 12000);
+    adminLiveState.tick++;
+    try {
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) {
+        // Another window may already be connected (shared status):
+        // never show this window an error for a connection that is
+        // working in the same browser.
+        if (!adoptSharedAdminCloudStatus()) {
+          cloudStatus.adminAuth = false;
+          noteAdminCloudResult();
+        }
+        updateAdminCloudBanner();
+        return;
+      }
+      var nowMs = Date.now();
+      var wantPresence = force || nowMs - adminLiveState.lastPresenceAt > 30000;
+      var wantAdminDoc = force || nowMs - adminLiveState.lastAdminDocAt > 30000;
+      if (wantPresence) adminLiveState.lastPresenceAt = nowMs;
+      if (wantAdminDoc) adminLiveState.lastAdminDocAt = nowMs;
+      // A 5-second overlap (not 30) catches late-arriving writes
+      // without re-reading every recently-changed student on every
+      // tick — each returned document costs a quota read.
+      var results = await Promise.all([
+        fsQueryChanged("reduogRegistry", sess,
+          Math.max(0, adminLiveState.registryWatermark - 5000), false),
+        wantPresence
+          ? fsQueryChanged("sync", sess,
+              Math.max(0, adminLiveState.presenceWatermark - 5000), true)
+          : Promise.resolve(null),
+        wantAdminDoc
+          ? fsGetUpdatedAt("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess)
+          : Promise.resolve(undefined)
+      ]);
+      var registryDocs = results[0], presenceDocs = results[1], adminDocAt = results[2];
+      // A successful live read proves the cloud connection in this
+      // window: clear any earlier "not connected" state at once, so
+      // the warning never outlives the connection it reported. The
+      // admin-doc check counts even when its timestamp is 0 (request
+      // succeeded, document simply has no timestamp yet).
+      if (registryDocs || presenceDocs ||
+          (adminDocAt !== null && adminDocAt !== undefined)) {
+        cloudStatus.adminAuth = true;
+        if (registryDocs) cloudStatus.registryReadable = true;
+        if (registryDocs || presenceDocs) cloudStatus.liveReadable = true;
+        if (adminDocAt !== null && adminDocAt !== undefined) {
+          cloudStatus.ownDocReadable = true;
+        }
+        cloudStatus.lastError = "";
+        cloudStatus.lastAdminPullAt = Date.now();
+        noteAdminCloudResult();
+        updateAdminCloudBanner();
+      } else {
+        // Nothing read this tick (quota, connection or refusal):
+        // keep showing the saved panel, record why, and let the
+        // governor pace the silent retry — no error banner.
+        var st = fsQueryChanged.lastStatus;
+        cloudStatus.lastError = st === 429 ? "quota"
+          : (st === 401 || st === 403) ? "denied" : "network";
+        noteAdminCloudResult();
+        updateAdminCloudBanner();
+      }
+      var db = load();
+      var snapshotRaw = lsGet(DB_KEY);
+      var changed = false;
+      if (registryDocs) {
+        registryDocs.forEach(function (doc) {
+          var snap = doc.data && doc.data.account;
+          if (!snap || !snap.email) return;
+          var email = String(snap.email).toLowerCase();
+          if (email === ADMIN_EMAIL) return;
+          adminLiveState.registryWatermark = Math.max(
+            adminLiveState.registryWatermark,
+            Math.min(doc.updatedAt || 0, Date.now() + 5000));
+          var hash = hashStr(JSON.stringify(doc.data));
+          if (adminLiveState.registryHashes[email] === hash) return;
+          adminLiveState.registryHashes[email] = hash;
+          var a = find(db, email);
+          if (!a) { a = newAccount(email, snap.provider || "firebase"); db.accounts.push(a); }
+          mergeAccount(a, snap, snap.syncUpdatedAt || doc.updatedAt || 0);
+          mergeSnapExtras(email, snap);
+          changed = true;
+        });
+      }
+      if (presenceDocs) {
+        presenceDocs.forEach(function (doc) {
+          if (!doc.data || !doc.data.email) return;
+          if (String(doc.name || "").slice(-14) !== "/sync/presence") return;
+          var email = String(doc.data.email).toLowerCase();
+          adminLiveState.presenceWatermark = Math.max(
+            adminLiveState.presenceWatermark,
+            Math.min(doc.updatedAt || 0, Date.now() + 5000));
+          var hash = hashStr(JSON.stringify(doc.data));
+          if (adminLiveState.presenceHashes[email] === hash) return;
+          adminLiveState.presenceHashes[email] = hash;
+          var a = find(db, email);
+          if (!a) return;
+          var lastSeen = Math.max(a.lastSeenAt || 0, doc.data.lastSeenAt || 0);
+          var onlineUntil = doc.data.onlineUntil || 0;
+          if (lastSeen !== (a.lastSeenAt || 0) || onlineUntil !== (a.onlineUntil || 0)) {
+            a.lastSeenAt = lastSeen;
+            a.onlineUntil = onlineUntil;
+            changed = true;
+          }
+        });
+      }
+      if (changed) {
+        adminLiveState.lastChangeAt = Date.now();
+        // Admin overrides stay exact over student mirrors: a stale
+        // mirror can never undo lock/block/profile/delete.
+        var ovs = adminOverrides(db);
+        for (var email2 in ovs) {
+          var target = find(db, email2);
+          if (!target) continue;
+          if (ovs[email2].deleted) {
+            db.accounts = db.accounts.filter(function (x) { return x.email !== email2; });
+            killSessionsFor(db, email2);
+          } else {
+            await applyOverride(db, target, ovs[email2]);
+          }
+        }
+        saveMerged(db, snapshotRaw);
+        refreshUi();
+      }
+      // Another admin browser changed state (lock/AD/files/users):
+      // pull the full admin state and broadcast it to sibling windows.
+      if (adminDocAt) {
+        if (!adminSync.adminDocUpdatedAt) {
+          adminSync.adminDocUpdatedAt = adminDocAt;
+        } else if (adminDocAt > adminSync.adminDocUpdatedAt + 1000 &&
+            Date.now() - (adminSync.lastPushAt || 0) > 3000) {
+          adminSync.adminDocUpdatedAt = adminDocAt;
+          await ensureAdminSync(load(), true).catch(function () {});
+          refreshUi();
+        }
+      }
+    } catch (e) {
+    } finally { adminLiveState.checking = false; }
+  }
+
+  // Pull EVERY signed-up account into the admin view: the admin's own
+  // saved registry, every student's reduogRegistry mirror, and every
+  // users/{uid}/sync/account document. Sources are merged (newer wins,
+  // lists unioned) and nothing local is removed except accounts the
+  // admin deleted. If the Firestore rules still deny the cross-account
+  // reads, the local/own-registry accounts still show and cloudStatus
+  // records the denial for the admin banner — data is never cleared.
+  async function adminPull(db) {
+    var sess = await fbSessionFor(ADMIN_EMAIL, true);
+    if (!sess) {
+      if (!adoptSharedAdminCloudStatus()) {
+        cloudStatus.adminAuth = false;
+        noteAdminCloudResult();
+      }
+      updateAdminCloudBanner();
+      return false;
+    }
+    cloudStatus.adminAuth = true;
+    var doc = await fsGet("users/" + encodeURIComponent(sess.uid) + "/sync/admin", sess);
+    // Only a refusal proves access is gone; quota/connection failures
+    // keep the last known state (saved panel keeps showing).
+    if (!doc.denied) cloudStatus.ownDocReadable = true;
+    else if (doc.status === 401 || doc.status === 403) {
+      cloudStatus.ownDocReadable = false;
+    }
+    if (doc.updatedAt) adminSync.adminDocUpdatedAt = doc.updatedAt;
+    var state = doc.data || {};
+    var registry = clone(state.registry || {});
+    var overrides = state.overrides || {};
+    function take(snap, updatedAt) {
+      if (!snap || !snap.email) return;
+      if (updatedAt) {
+        adminLiveState.registryWatermark = Math.max(
+          adminLiveState.registryWatermark,
+          Math.min(updatedAt, Date.now() + 5000));
+      }
+      var email = String(snap.email).toLowerCase();
+      if (email === ADMIN_EMAIL) return;
+      snap.email = email;
+      var prev = registry[email];
+      if (!prev) { registry[email] = snap; return; }
+      var newer = (updatedAt || 0) > (prev.syncUpdatedAt || 0) ||
+        (snap.syncUpdatedAt || 0) > (prev.syncUpdatedAt || 0);
+      var keep = newer ? snap : prev, other = newer ? prev : snap;
+      keep.notes = mergeById(keep.notes, other.notes, null, 100);
+      keep.chats = mergeById(keep.chats, other.chats, null, 30);
+      keep.mockHistory = unionBy(keep.mockHistory, other.mockHistory, function (x) {
+        return x.id || [x.subjectId, x.year, x.finishedAt].join("|");
+      }, 50);
+      keep.attempts = unionBy(keep.attempts, other.attempts, function (x) {
+        return [x.questionId, x.createdAt, x.correct].join("|");
+      }, 500);
+      keep.activity = unionBy(keep.activity, other.activity, function (x) {
+        return [x.type, x.detail, x.createdAt].join("|");
+      }, 100);
+      if (!keep.uid && other.uid) keep.uid = other.uid;
+      keep.lastSeenAt = Math.max(keep.lastSeenAt || 0, other.lastSeenAt || 0);
+      keep.onlineUntil = Math.max(keep.onlineUntil || 0, other.onlineUntil || 0);
+      keep.announcementSeen = Object.assign({}, other.announcementSeen || {}, keep.announcementSeen || {});
+      // Lock state is decided ONLY by unlockAllAt: a stale student
+      // mirror pushed after the admin locked/unlocked (newer sync
+      // time, older unlockAllAt) must never flip the panel back.
+      if ((other.unlockAllAt || 0) > (keep.unlockAllAt || 0)) {
+        keep.unlockAll = !!other.unlockAll;
+        keep.unlockAllAt = other.unlockAllAt || 0;
+      }
+      if (isAutoUnlockEmail(email)) {
+        keep.unlockAll = true;
+        keep.unlockAllAt = Math.max(keep.unlockAllAt || 0,
+          other.unlockAllAt || 0, AUTO_UNLOCK_AT);
+      }
+      registry[email] = keep;
+    }
+    mergeAnnouncements(db, state.announcements || []);
+    adoptApkForce(db, state.apkForceUpdate);
+    // Recover active announcements from the student-readable doc too
+    // (e.g. metadata published but the admin-state push was cut
+    // off) — only when the admin state has none, to save the read.
+    var annDoc = (state.announcements || []).length
+      ? { data: null }
+      : await fsGet("reduogAdmin/files", sess);
+    if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
+      mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
+        return Object.assign({}, a, { status: "active" });
+      }));
+    }
+    if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
+    // Quota-safe: listing the whole registry costs one read per
+    // student, so do it at most every 5 minutes — the live
+    // changed-query already delivers everything newer in between.
+    // First pull after sign-in/load always lists (prefetch).
+    var registryDocs, registryListStatus;
+    if (adminSync.lastRegistryListAt &&
+        Date.now() - adminSync.lastRegistryListAt < 5 * 60 * 1000) {
+      registryDocs = [];
+      registryListStatus = 200;
+    } else {
+      registryDocs = await fsListDocs("reduogRegistry", sess);
+      registryListStatus = fsListDocs.lastStatus;
+      if (registryDocs && registryDocs.length) adminSync.lastRegistryListAt = Date.now();
+    }
+    // Only a refusal (401/403) marks the list unreadable; quota or a
+    // connection failure keeps the last known good state.
+    if (registryDocs) cloudStatus.registryReadable = true;
+    else if (registryListStatus === 401 || registryListStatus === 403) {
+      cloudStatus.registryReadable = false;
+    }
+    if (registryDocs) {
+      registryDocs.forEach(function (rd) {
+        if (rd.data && rd.data.account) take(rd.data.account, rd.updatedAt);
+      });
+    }
+    // The users/* walk (2+ reads per student) is only a backup for
+    // accounts with no registry mirror. When the registry reads
+    // fine it already carries every student, so walk users at most
+    // every 30 minutes — or at once when the registry failed.
+    var wantUsers = !registryDocs ||
+      (registryDocs.length === 0 && !adminSync.lastRegistryListAt) ||
+      Date.now() - (adminSync.lastUsersPullAt || 0) > 12 * 60 * 60 * 1000;
+    var userIds = null;
+    if (wantUsers) {
+      var userDocsList = await fsListDocs("users", sess);
+      if (userDocsList) {
+        adminSync.lastUsersPullAt = Date.now();
+        userIds = userDocsList.map(function (d) {
+          return decodeURIComponent(String(d.name || "").split("/").pop() || "");
+        }).filter(Boolean);
+      }
+      if (userDocsList) cloudStatus.usersReadable = true;
+      else if (fsListDocs.lastStatus === 401 || fsListDocs.lastStatus === 403) {
+        cloudStatus.usersReadable = false;
+      }
+    }
+    cloudStatus.lastError = (cloudStatus.registryReadable ||
+        cloudStatus.usersReadable || cloudStatus.ownDocReadable)
+      ? "" : (registryListStatus === 429 || fsListDocs.lastStatus === 429 ||
+          doc.status === 429)
+        ? "quota"
+        : (registryListStatus === 401 || registryListStatus === 403 ||
+            fsListDocs.lastStatus === 401 || fsListDocs.lastStatus === 403)
+          ? "denied" : "network";
+    if (userIds) {
+      var studentIds = userIds.filter(function (id) { return id !== sess.uid; });
+      var userDocs = await mapBatch(studentIds, 10, async function (id) {
+        var presenceDoc = await fsGet("users/" + encodeURIComponent(id) + "/sync/presence", sess);
+        var presence = presenceDoc.data || null;
+        var ud = await fsGet("users/" + encodeURIComponent(id) + "/sync/account", sess);
+        if (ud.data && ud.data.account) ud.data.account.uid = id;
+        if (ud.data && ud.data.account && presence) {
+          ud.data.account.lastSeenAt = Math.max(ud.data.account.lastSeenAt || 0, presence.lastSeenAt || 0);
+          ud.data.account.onlineUntil = presence.onlineUntil || ud.data.account.onlineUntil || 0;
+        }
+        if (ud.data && ud.data.account && ud.data.account.email) return ud;
+        // Account doc missing: the parent doc still proves the sign-up.
+        var pd = await fsGet("users/" + encodeURIComponent(id), sess);
+        if (pd.data && pd.data.email) {
+          return { data: { account: { email: pd.data.email, uid: id, provider: "firebase",
+            role: "student", blocked: false, createdAt: "", kyc: null, profile: null,
+            attempts: [], sessions: [], units: [], activity: [],
+            syncUpdatedAt: pd.updatedAt || 0, profileUpdatedAt: 0 } },
+            updatedAt: pd.updatedAt || 0 };
+        }
+        return ud;
+      });
+      userDocs.forEach(function (ud) {
+        if (ud.data && ud.data.account) take(ud.data.account, ud.updatedAt);
+      });
+    }
+    cloudStatus.studentsFromCloud = Object.keys(registry).length;
+    cloudStatus.lastAdminPullAt = Date.now();
+    // Nothing readable at all in THIS pull: keep local data exactly
+    // as it is and do not let a later push overwrite the cloud
+    // registry. (Judged by the actual results, not the last-known
+    // banner state above, which survives transient failures.)
+    if (doc.denied && !registryDocs && !userIds) {
+      noteAdminCloudResult();
+      updateAdminCloudBanner();
+      return false;
+    }
+    db = load();
+    var snapshotRaw = lsGet(DB_KEY);
+    mergeAnnouncements(db, state.announcements || []);
+    adoptApkForce(db, state.apkForceUpdate);
+    if (annDoc.data) adoptApkForce(db, annDoc.data.apkForceUpdate);
+    if (annDoc.data && Array.isArray(annDoc.data.announcements)) {
+      mergeAnnouncements(db, annDoc.data.announcements.map(function (a) {
+        return Object.assign({}, a, { status: "active" });
+      }));
+    }
+    Object.keys(registry).forEach(function (email) {
+      if (email === ADMIN_EMAIL) return;
+      var snap = registry[email];
+      var a = find(db, email);
+      if (!a) { a = newAccount(email, snap.provider || "firebase"); db.accounts.push(a); }
+      mergeAccount(a, snap, snap.syncUpdatedAt || 0);
+      mergeSnapExtras(email, snap);
+    });
+    var localOverrides = adminOverrides(db);
+    Object.keys(overrides).forEach(function (email) {
+      var cur = localOverrides[email];
+      if (!cur || (overrides[email].updatedAt || 0) > (cur.updatedAt || 0)) {
+        localOverrides[email] = clone(overrides[email]);
+      }
+    });
+    if (state.fileDeleted) {
+      db.fileDeleted = mergeDeleted(db.fileDeleted || {}, state.fileDeleted);
+      db.files = db.files.filter(function (f) { return !db.fileDeleted[f.id]; });
+    }
+    if (state.nextFileId) db.nextFileId = Math.max(db.nextFileId || 1, state.nextFileId);
+    if (state.filesMeta && state.filesMeta.length) {
+      await mergeAdminFiles(db, state.filesMeta, sess, "users/" + encodeURIComponent(sess.uid) + "/sync/");
+    }
+    for (var email2 in localOverrides) {
+      var target = find(db, email2);
+      if (!target) continue;
+      if (localOverrides[email2].deleted) {
+        db.accounts = db.accounts.filter(function (x) { return x.email !== email2; });
+        killSessionsFor(db, email2);
+      } else {
+        await applyOverride(db, target, localOverrides[email2]);
+      }
+    }
+    saveMerged(db, snapshotRaw);
+    adminSync.pulledAt = Date.now();
+    adminSync.pullOk = true;
+    noteAdminCloudResult();
+    publishAdminCloudStatus(true);
+    updateAdminCloudBanner();
+    return true;
+  }
+
+  async function adminPush(keepalive) {
+    var sess = await fbSessionFor(ADMIN_EMAIL, true);
+    if (!sess) return false;
+    if (!adminSync.pullOk) {
+      await ensureAdminSync(load(), false);
+      if (!adminSync.pullOk) {
+        clearTimeout(pushTimers.__admin);
+        pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); },
+          cloudRetryDelay(30000));
+        return false;
+      }
+    }
+    var db = load();
+    finalizeQueuedAnnouncements(db);
+    var registry = {};
+    db.accounts.forEach(function (a) {
+      if (a.role === "admin" || a.email === ADMIN_EMAIL) return;
+      registry[a.email] = registrySnapshot(a, db);
+    });
+    // Never clear the permanent admin data: an empty local registry
+    // (fresh browser, pull not merged yet) must not overwrite the cloud.
+    if (Object.keys(registry).length === 0 &&
+        Object.keys(adminOverrides(db)).length === 0 &&
+        db.files.length === 0 && announcementsOf(db).length === 0 &&
+        !normalizeApkForce(db.apkForceUpdate) &&
+        !Object.keys(db.fileDeleted || {}).length) return true;
+    var filesMeta = db.files.map(function (f) {
+      return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title,
+        fileName: f.fileName, mimeType: f.mimeType, sizeBytes: f.sizeBytes, createdAt: f.createdAt };
+    });
+    var state = fitCloud({ registry: registry, overrides: adminOverrides(db),
+      apkForceUpdate: normalizeApkForce(db.apkForceUpdate),
+      announcements: announcementsOf(db).slice(0, 100),
+      filesMeta: filesMeta, fileDeleted: db.fileDeleted || {}, nextFileId: db.nextFileId || 1 }, [
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].notes = (c.registry[e].notes || []).slice(0, 30);
+        c.registry[e].chats = (c.registry[e].chats || []).slice(0, 10); }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].notes = (c.registry[e].notes || []).slice(0, 10);
+        c.registry[e].chats = []; }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = c.registry[e].attempts.slice(0, 150);
+        c.registry[e].activity = c.registry[e].activity.slice(0, 40); }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = c.registry[e].attempts.slice(0, 40);
+        c.registry[e].activity = c.registry[e].activity.slice(0, 15);
+        c.registry[e].mockHistory = []; }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = c.registry[e].attempts.slice(0, 10);
+        c.registry[e].activity = c.registry[e].activity.slice(0, 5); }); },
+      function (c) { Object.keys(c.registry).forEach(function (e) {
+        c.registry[e].attempts = []; c.registry[e].activity = [];
+        c.registry[e].notes = []; c.registry[e].chats = [];
+        c.registry[e].sessions = []; c.registry[e].units = []; }); },
+      function (c) { (c.announcements || []).forEach(function (a) { delete a.thumbDataUrl; }); }
+    ]);
+    var hash = hashStr(JSON.stringify(state) + JSON.stringify(normalizeApkForce(db.apkForceUpdate)) + db.files.map(function (f) { return f.id; }).join(",") +
+      announcementsOf(db).map(function (a) { return a.id + a.status + (a.updatedAt || 0); }).join(","));
+    // Student-readable lock state FIRST — before the big admin
+    // state and library files: unlock/lock is the one thing the
+    // student's phone reads live, so it must land even if the admin
+    // signs out or closes the app right after tapping it. It rides
+    // in reduogAdmin/files (unlockStates, email-hashed keys); the
+    // old per-student override docs were rejected by Firebase on
+    // write (400) and denied to students on read (403) — verified
+    // live 2026-12-16 — so they are no longer written. The registry
+    // itself stays admin-only. publishAnnouncements re-reads the
+    // latest saved state and merges published states newest-first,
+    // so an older push can never overwrite a newer Lock back /
+    // Unlock all.
+    var overridesHash = hashStr(JSON.stringify(unlockStatesPayload(load())) +
+      JSON.stringify(normalizeApkForce(load().apkForceUpdate)));
+    var overridesOk = true;
+    if (keepalive || adminSync.overridesPushedHash !== overridesHash) {
+      var publishResults = await Promise.all([
+        publishAnnouncements(load(), sess).catch(function () { return false; }),
+        publishChangedOverrides(load(), sess).catch(function () { return false; })
+      ]);
+      overridesOk = publishResults.every(Boolean);
+      if (overridesOk) adminSync.overridesPushedHash = overridesHash;
+    }
+    // Skip the state write only when it is known pushed AND the
+    // lock state above is known published — a failed publish (e.g.
+    // Lock back) must retry, never be hidden by hashes.
+    if (!keepalive && adminSync.pushedHash === hash && overridesOk) return true;
+    var adminWriteAt = Date.now();
+    var ok = await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/admin",
+      sess, state, adminWriteAt, keepalive);
+    if (ok) {
+      adminSync.adminDocUpdatedAt = adminWriteAt;
+      adminSync.lastPushAt = Date.now();
+    }
+    // Library file contents, one document per file (data URLs can be large).
+    for (var i = 0; i < db.files.length; i++) {
+      var f = db.files[i];
+      if (!f.url) continue;
+      await fsPatch("users/" + encodeURIComponent(sess.uid) + "/sync/file-" + f.id,
+        sess, { file: f }, Date.now(), keepalive);
+      // Copy students can read once the rules allow it.
+      await fsPatch("reduogAdmin/file-" + f.id, sess, { file: f }, Date.now()).catch(function () {});
+    }
+    // Docs students may read: ONLY their own override and the public
+    // library file list. The registry above stays in the admin-only
+    // document and is never written to a student-readable path.
+    // Already published above (or unchanged by hash): publishing
+    // again here cost an extra read + write on every admin push.
+    var annPublished = overridesOk;
+    if (annPublished) overridesOk = true;
+    if (annPublished) {
+      var changed = false;
+      announcementsOf(db).forEach(function (a) {
+        if (a.publishPending) { a.publishPending = false; changed = true; }
+      });
+      if (changed) save(db);
+    }
+    if (!ok || !overridesOk) {
+      adminSync.retries = (adminSync.retries || 0) + 1;
+      if (adminSync.retries <= 12) {
+        clearTimeout(pushTimers.__admin);
+        pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); },
+          cloudRetryDelay(Math.min(15000 * adminSync.retries, 300000)));
+      }
+    } else adminSync.retries = 0;
+    if (ok) adminSync.pushedHash = hash;
+    return ok;
+  }
+  function scheduleAdminPush() {
+    clearTimeout(pushTimers.__admin);
+    pushTimers.__admin = setTimeout(function () { adminPush().catch(function () {}); }, 300);
+  }
+  // Connected means the admin cloud is actually working in this
+  // browser: a live session plus ANY successful admin cloud read —
+  // the student lists, the admin's own saved registry, or the live
+  // student check. While that is true there is no error to show,
+  // even if one particular list check is refused; the full pull
+  // below keeps retrying that list silently in the background.
+  function adminListReadable() {
+    return cloudStatus.registryReadable === true ||
+      cloudStatus.usersReadable === true;
+  }
+  function adminCloudConnected() {
+    return cloudStatus.adminAuth === true &&
+      (adminListReadable() || cloudStatus.ownDocReadable === true ||
+        cloudStatus.liveReadable === true);
+  }
+  // Share the connected state with every other window of the same
+  // browser, so an admin window that opened before the connection
+  // landed never keeps showing a stale "not connected" error while
+  // its sibling window is already synced second-to-second.
+  var ADMIN_CLOUD_STATUS_KEY = "reduog-admin-cloud-status-v1";
+  var adminCloudStatusPublishedAt = 0;
+  function publishAdminCloudStatus(force) {
+    try {
+      if (!adminCloudConnected()) return;
+      var now = Date.now();
+      if (!force && now - adminCloudStatusPublishedAt < 30000) return;
+      adminCloudStatusPublishedAt = now;
+      lsSet(ADMIN_CLOUD_STATUS_KEY, JSON.stringify({ at: now, adminAuth: true,
+        registryReadable: cloudStatus.registryReadable,
+        usersReadable: cloudStatus.usersReadable,
+        ownDocReadable: cloudStatus.ownDocReadable,
+        liveReadable: cloudStatus.liveReadable, lastOkAt: cloudStatus.lastOkAt || 0,
+        studentsFromCloud: cloudStatus.studentsFromCloud || 0 }));
+    } catch (e) {}
+  }
+  function adoptSharedAdminCloudStatus() {
+    try {
+      var shared = lsJSON(ADMIN_CLOUD_STATUS_KEY, null);
+      if (!shared || !shared.at || Date.now() - shared.at > 120000) return false;
+      if (!(shared.registryReadable || shared.usersReadable ||
+          shared.ownDocReadable || shared.liveReadable)) return false;
+      cloudStatus.adminAuth = true;
+      if (shared.registryReadable) cloudStatus.registryReadable = true;
+      if (shared.usersReadable) cloudStatus.usersReadable = true;
+      if (shared.ownDocReadable) cloudStatus.ownDocReadable = true;
+      if (shared.liveReadable) cloudStatus.liveReadable = true;
+      cloudStatus.studentsFromCloud = Math.max(
+        cloudStatus.studentsFromCloud || 0, shared.studentsFromCloud || 0);
+      cloudStatus.failSince = 0;
+      cloudStatus.lastError = "";
+      if (shared.lastOkAt) {
+        cloudStatus.lastOkAt = Math.max(cloudStatus.lastOkAt || 0, shared.lastOkAt);
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  // Record each connection result: success clears the failure clock
+  // and shares the good state; failure starts the clock the banner
+  // waits on, so a slow first connection never flashes an error.
+  function noteAdminCloudResult() {
+    if (adminCloudConnected()) {
+      cloudStatus.failSince = 0;
+      publishAdminCloudStatus(false);
+    } else if (!cloudStatus.failSince) {
+      cloudStatus.failSince = Date.now();
+    }
+  }
+  async function ensureAdminSync(db, force) {
+    if (adminSync.pulling) return adminSync.pulling;
+    if (!force && adminSync.pulledAt && Date.now() - adminSync.pulledAt < 45 * 1000) return null;
+    adminSync.pulling = (async function () {
+      try {
+        var ok = await adminPull(db);
+        if (ok) { scheduleAdminPush(); refreshUi(); }
+        // Student list not readable yet (slow network, stale session
+        // in this window, list refused): retry by itself with backoff
+        // while the admin panel is open — never wait for a manual
+        // refresh or the 3-minute safety net, and stop the moment the
+        // list reads. Even a missing/expired session retries: another
+        // window may store a fresh one, or the connection may return.
+        // The retry is silent while the cloud otherwise works; the
+        // banner appears only if nothing connects for a while.
+        noteAdminCloudResult();
+        if (adminListReadable()) {
+          adminSync.retryDelay = 0;
+          clearTimeout(adminSync.retryTimer);
+        } else if (currentSessionEmail() === ADMIN_EMAIL) {
+          adminSync.retryDelay = Math.min(
+            adminSync.retryDelay ? adminSync.retryDelay * 2 : 30000, 600000);
+          clearTimeout(adminSync.retryTimer);
+          adminSync.retryTimer = setTimeout(function () {
+            if (currentSessionEmail() === ADMIN_EMAIL &&
+                document.visibilityState !== "hidden") {
+              ensureAdminSync(load(), true).catch(function () {});
+              checkAdminLive(true).catch(function () {});
+            }
+          }, cloudRetryDelay(adminSync.retryDelay));
+        }
+        updateAdminCloudBanner();
+        return ok;
+      } catch (e) { return false; }
+      finally { adminSync.pulling = null; }
+    })();
+    return adminSync.pulling;
+  }
+
+  // No front cloud chip/banner/status in admin (owner order): sync
+  // is backend-only and silent. This only removes a leftover chip
+  // from an older build; callers keep working unchanged.
+  function updateAdminCloudBanner() {
+    try {
+      var existing = document.getElementById("reduog-admin-cloud-banner");
+      if (existing) existing.remove();
+    } catch (e) {}
+  }
+  // Another window connected: adopt its state and flip the chip
+  // here at once, without waiting for this window's next check.
+  try {
+    window.addEventListener("storage", function (ev) {
+      try {
+        if (ev.key === ADMIN_CLOUD_STATUS_KEY &&
+            adoptSharedAdminCloudStatus()) {
+          cloudStatus.lastOkAt = Date.now();
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+
+  // ---- Force APK update lock (APK ONLY, never the website) ----
+  // Admin turns it ON in the control centre: every offline APK older
+  // than the latest website version is locked full-screen with an
+  // Update now button until it updates; then it unlocks by itself.
+  // Turning it OFF unlocks every APK live. The website (any browser)
+  // is never locked, and the admin account is never locked, so the
+  // admin can always get in and turn it off. State arrives live via
+  // reduogAdmin/files (2-second student check + same-browser
+  // broadcast) and is cached on-device, so a locked APK stays locked
+  // offline / signed out until it updates or the admin turns it off.
+  var apkForceLatest = "";        // latest website build seen
+  var apkForceLatestAt = 0;
+  var apkForceLatestChecked = false;
+  var apkForceLockEl = null;
+  var apkForceAutoTried = false;
+  var apkForceNativeOkEpoch = 0;
+  var apkForceNativeVersion = "";  // version native updater confirmed
+  var apkForcePollAt = 0;
+  var apkForcePolling = false;
+  function isApkApp() {
+    try {
+      return !!((window.ReduogApp &&
+          typeof window.ReduogApp.checkForUpdates === "function") ||
+        location.hostname === "reduog.local");
+    } catch (e) { return false; }
+  }
+  function compareBuilds(a, b) {
+    var pa = String(a || "").split(/[.-]/), pb = String(b || "").split(/[.-]/);
+    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+      var x = i < pa.length ? parseInt(pa[i], 10) || 0 : 0;
+      var y = i < pb.length ? parseInt(pb[i], 10) || 0 : 0;
+      if (x !== y) return x - y;
+    }
+    return 0;
+  }
+  function apkForceState() {
+    var cached = normalizeApkForce(lsJSON("reduog-apk-force-v1", null));
+    var inDb = null;
+    try { inDb = normalizeApkForce(load().apkForceUpdate); } catch (e) {}
+    if (inDb && (!cached || inDb.updatedAt > cached.updatedAt)) {
+      lsSet("reduog-apk-force-v1", JSON.stringify(inDb));
+      return inDb;
+    }
+    return cached;
+  }
+  // Each admin ON tap is a new epoch (its updatedAt). An APK stays
+  // locked for that epoch until it has run Update now / updated
+  // AFTER the tap — including APKs already on the latest version,
+  // which previously never locked at all (current == required), so
+  // the switch looked broken. Clearing is remembered per epoch, so
+  // the next OFF -> ON locks every APK again.
+  function apkForceEpochValue(key) {
+    var v = lsJSON(key, null);
+    return v && Number(v.epoch) ? Number(v.epoch) : 0;
+  }
+  function apkForceSetEpoch(key, epoch) {
+    if (epoch) lsSet(key, JSON.stringify({ epoch: epoch, at: Date.now() }));
+    else { try { localStorage.removeItem(key); } catch (e) {} }
+  }
+  // The native updater knows the version actually installed on the
+  // phone. When it confirms "already have the latest (X)" / "Updated
+  // to X", trust X over the running page's build token: a stale
+  // token must never keep an updated APK locked.
+  function apkForceNoteNativeVersion(msg) {
+    var m = String(msg || "").match(/(\d{4}-\d{2}-\d{2}\.\d+)/);
+    if (!m) return;
+    apkForceNativeVersion = m[1];
+    try {
+      if (compareBuilds(m[1], window.__reduogBuild || "") > 0) {
+        window.__reduogBuild = m[1];
+        window.ReduogBuild = m[1];
+      }
+    } catch (e) {}
+  }
+  function fetchLatestBuild() {
+    if (Date.now() - apkForceLatestAt < 30000) return;
+    apkForceLatestAt = Date.now();
+    try {
+      realFetch("https://bereket-gif.github.io/RedUOG/index.html?t=" + Date.now(),
+        { cache: "no-store" })
+        .then(function (res) { return res.ok ? res.text() : ""; })
+        .catch(function () { return ""; })
+        .then(function (text) {
+          if (/name="reduog-build"/.test(String(text || ""))) return text;
+          return realFetch("https://raw.githubusercontent.com/bereket-gif/RedUOG/main/index.html?t=" + Date.now(),
+            { cache: "no-store" })
+            .then(function (res) { return res.ok ? res.text() : ""; })
+            .catch(function () { return ""; });
+        })
+        .then(function (text) {
+          var m = String(text || "").slice(0, 65536)
+            .match(/name="reduog-build" content="([^"]+)"/);
+          if (m && m[1]) {
+            apkForceLatest = m[1];
+            apkForceLatestChecked = true;
+            apkForceEvaluate();
+          }
+        }).catch(function () {});
+    } catch (e) {}
+  }
+  // The lock state must reach the APK even signed out or without a
+  // student Firebase session (the 2-second student live check needs
+  // both, so a signed-out APK never received ON/OFF at all). Poll
+  // the same student-readable doc directly: with the signed-in
+  // session when there is one, otherwise a plain public read.
+  async function pollApkForceState(force) {
+    if (!isApkApp() || apkForcePolling) return;
+    // The student live check already adopts this state; this poll
+    // is the signed-out APK backup, so a calm pace is enough.
+    if (!force && Date.now() - apkForcePollAt < 45000) return;
+    if (!force && cloudPaused()) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    apkForcePolling = true;
+    apkForcePollAt = Date.now();
+    try {
+      var email = currentSessionEmail();
+      var sess = null;
+      try {
+        if (email === ADMIN_EMAIL) sess = await fbSessionFor(ADMIN_EMAIL, true);
+        else if (email) sess = await fbSessionFor(email, false);
+      } catch (e) {}
+      var doc = null;
+      if (sess) doc = await fsGet("reduogAdmin/files", sess);
+      if (!doc || !doc.data) {
+        try {
+          var res = await timedFetch(fsUrl("reduogAdmin/files"), {});
+          noteFsStatus(res.status);
+          if (res.ok) doc = parseFsDoc(await res.json().catch(function () { return {}; }));
+        } catch (e) {}
+      }
+      if (doc && doc.data && doc.data.apkForceUpdate) {
+        var db = load();
+        if (adoptApkForce(db, doc.data.apkForceUpdate)) save(db);
+      }
+    } catch (e) {
+    } finally {
+      apkForcePolling = false;
+      apkForceEvaluate();
+    }
+  }
+  function hideApkForceLock() {
+    apkForceAutoTried = false;
+    if (apkForceLockEl && apkForceLockEl.parentNode) {
+      apkForceLockEl.parentNode.removeChild(apkForceLockEl);
+    }
+    apkForceLockEl = null;
+  }
+  function showApkForceLock(current, target, behind) {
+    if (typeof document === "undefined" || !document.body) return;
+    if (!apkForceLockEl) {
+      apkForceLockEl = document.createElement("div");
+      apkForceLockEl.id = "reduog-apk-force-lock";
+      apkForceLockEl.setAttribute("role", "alertdialog");
+      apkForceLockEl.setAttribute("aria-label", "Update required");
+      apkForceLockEl.style.cssText = "position:fixed;inset:0;z-index:2147483646;" +
+        "background:radial-gradient(700px 420px at 85% -10%,rgba(232,163,61,.22),transparent 60%)," +
+        "linear-gradient(180deg,#0A2E22,#07150F);color:#EDF4EF;display:flex;" +
+        "align-items:center;justify-content:center;padding:24px;" +
+        "font-family:Nunito,system-ui,sans-serif;text-align:center";
+      apkForceLockEl.innerHTML =
+        '<div style="max-width:420px;width:100%">' +
+        '<div aria-hidden="true" style="font-size:56px;line-height:1">🔒</div>' +
+        '<h1 style="margin:16px 0 0;font-size:28px;font-weight:900;line-height:1.15">Update required</h1>' +
+        '<p style="margin:12px 0 0;font-size:16px;font-weight:700;line-height:1.55;color:#CDE8D8">' +
+        'A new version of Remedial UOG 2019 is ready. Update the app to continue — ' +
+        'your account, progress and downloads stay safe.</p>' +
+        '<p id="reduog-apk-force-versions" style="margin:14px 0 0;font-size:14px;font-weight:800;color:#E8A33D"></p>' +
+        '<button type="button" id="reduog-apk-force-update" style="margin-top:22px;width:100%;' +
+        'min-height:56px;border:0;border-radius:18px;background:#E8A33D;color:#1C1503;' +
+        'font-size:18px;font-weight:900;cursor:pointer">⬆️ Update now</button>' +
+        '<p id="reduog-update-status" role="status" style="margin:14px 0 0;min-height:20px;' +
+        'font-size:14px;font-weight:700;color:#A7E8C5"></p>' +
+        '<p style="margin:8px 0 0;font-size:13px;font-weight:600;color:#8FA89A">' +
+        'Connect to the internet, then tap Update now. The app unlocks by itself after updating.</p>' +
+        '</div>';
+      document.body.appendChild(apkForceLockEl);
+      var btn = apkForceLockEl.querySelector("#reduog-apk-force-update");
+      btn.onclick = function () { runApkForceUpdate(); };
+    }
+    var v = apkForceLockEl.querySelector("#reduog-apk-force-versions");
+    if (v) v.textContent = "Your version " + (current || "—") +
+      "  →  New version " + (target || "latest");
+    // Start the update check by itself, behind or already latest:
+    // an APK that has updated to the latest version unlocks
+    // immediately on that confirmation, with no extra tap needed.
+    if (!apkForceAutoTried) {
+      apkForceAutoTried = true;
+      setTimeout(function () {
+        if (apkForceLockEl) runApkForceUpdate();
+      }, 900);
+    }
+  }
+  function runApkForceUpdate() {
+    var state = apkForceState();
+    if (state && state.enabled) {
+      apkForceSetEpoch("reduog-apk-force-pending-v1", state.updatedAt);
+    }
+    apkForceLatestAt = 0;
+    fetchLatestBuild();
+    var status = document.getElementById("reduog-update-status");
+    if (status) status.textContent = "Checking for updates…";
+    try {
+      var p = window.__reduogCheckForUpdates
+        ? window.__reduogCheckForUpdates() : null;
+      if (p && p.then) p.then(function (r) {
+        if (r && (r.status === "current" ||
+            /already have the latest|updated to/i.test(r.message || ""))) {
+          apkForceNoteNativeVersion(r.message || r.latest || r.current);
+          var st = apkForceState();
+          if (st) apkForceNativeOkEpoch = st.updatedAt;
+          apkForceEvaluate();
+        }
+        if (r && r.message && status &&
+            !/checking/i.test(status.textContent || "")) {
+          status.textContent = r.message;
+        }
+        setTimeout(apkForceEvaluate, 1500);
+        setTimeout(apkForceEvaluate, 4000);
+      }).catch(function () {});
+    } catch (e) {}
+    // Native updater reloads the app itself when the new version
+    // lands; the pending epoch survives the reload and clears the
+    // lock once the new version is running. Re-check in case it
+    // finished without a reload.
+    setTimeout(apkForceEvaluate, 8000);
+    setTimeout(apkForceEvaluate, 20000);
+  }
+  // Native updater status ("already have the latest" / "Updated
+  // to …") also proves the update check ran for the pending epoch.
+  try {
+    var prevUpdateStatus = window.__reduogUpdateStatus;
+    window.__reduogUpdateStatus = function (msg) {
+      try {
+        if (/already have the latest|updated to/i.test(String(msg || ""))) {
+          apkForceNoteNativeVersion(msg);
+          var pending = apkForceEpochValue("reduog-apk-force-pending-v1");
+          var stNow = apkForceState();
+          apkForceNativeOkEpoch = pending ||
+            (stNow ? stNow.updatedAt : 0);
+          // Updated to the latest version: unlock right now.
+          apkForceEvaluate();
+          setTimeout(apkForceEvaluate, 600);
+        }
+      } catch (e) {}
+      if (prevUpdateStatus) prevUpdateStatus(msg);
+    };
+  } catch (e) {}
+  function apkForceEvaluate() {
+    try {
+      if (!isApkApp()) { hideApkForceLock(); return; }   // website: never
+      pollApkForceState(false);
+      if (currentSessionEmail() === ADMIN_EMAIL) {       // admin: never
+        hideApkForceLock(); return;
+      }
+      var state = apkForceState();
+      if (!state || !state.enabled) {
+        apkForceSetEpoch("reduog-apk-force-pending-v1", 0);
+        hideApkForceLock(); return;
+      }
+      var epoch = state.updatedAt || 0;
+      if (epoch && apkForceEpochValue("reduog-apk-force-cleared-v1") >= epoch) {
+        hideApkForceLock(); return;  // already updated for this ON tap
+      }
+      fetchLatestBuild();
+      var current = String(window.__reduogBuild || "");
+      var target = state.requiredBuild || "";
+      if (apkForceLatest && compareBuilds(apkForceLatest, target) > 0) {
+        target = apkForceLatest;
+      }
+      var upToDate = !!(current && target && compareBuilds(current, target) >= 0);
+      // Unlock immediately once this APK is on the latest version,
+      // however that is confirmed: the native updater reporting the
+      // installed version, an online check showing the running build
+      // is the latest live build, or an update run after the ON tap.
+      var nativeUpToDate = !!(apkForceNativeVersion && target &&
+        compareBuilds(apkForceNativeVersion, target) >= 0);
+      var confirmedLatest = !!(upToDate && apkForceLatestChecked &&
+        apkForceLatest && compareBuilds(current, apkForceLatest) >= 0);
+      if (epoch && (nativeUpToDate || confirmedLatest ||
+          (upToDate &&
+            apkForceEpochValue("reduog-apk-force-pending-v1") === epoch &&
+            (apkForceLatestChecked || apkForceNativeOkEpoch === epoch)))) {
+        apkForceSetEpoch("reduog-apk-force-cleared-v1", epoch);
+        apkForceSetEpoch("reduog-apk-force-pending-v1", 0);
+        hideApkForceLock();
+        return;
+      }
+      showApkForceLock(current, target, !upToDate);
+    } catch (e) {}
+  }
+  try {
+    setTimeout(apkForceEvaluate, 600);
+    setInterval(apkForceEvaluate, 2000);
+    window.addEventListener("online", function () {
+      pollApkForceState(true);
+      apkForceEvaluate();
+    });
+    window.addEventListener("focus", apkForceEvaluate);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) apkForceEvaluate();
+    });
+    // Same-browser admin toggle (another window) lands at once.
+    window.addEventListener("storage", function (ev) {
+      if (ev.key === "reduog-apk-force-v1") apkForceEvaluate();
+    });
+  } catch (e) {}
+
+  // Watch the app's own localStorage writes (chats, notes, mock exam) so
+  // every change syncs, with tombstones so deletions stay deleted.
+  function installStorageWatch() {
+    if (!rawSetItem || installStorageWatch.done) return;
+    installStorageWatch.done = true;
+    var watched = [
+      { prefix: "reduog-buro-chats-v1:", kind: "chats" },
+      { prefix: "study-notes-", kind: "notes" },
+      { prefix: "reduog-mock-history-v1:", kind: "mockHistory" },
+      { prefix: "reduog-mock-progress-v1:", kind: "mockProgress" },
+      { prefix: "reduog-exams-ui-v1:", kind: "mockProgress" }
+    ];
+    function match(key) {
+      for (var i = 0; i < watched.length; i++) {
+        if (String(key).indexOf(watched[i].prefix) === 0) {
+          return { kind: watched[i].kind,
+            email: String(key).slice(watched[i].prefix.length).toLowerCase() };
+        }
+      }
+      return null;
+    }
+    function noteChange(key, oldVal, newVal) {
+      var m = match(key);
+      if (!m || !m.email || m.email === ADMIN_EMAIL) return;
+      try {
+        var meta = metaFor(m.email);
+        meta[m.kind] = Date.now();
+        if (m.kind === "chats" || m.kind === "notes") {
+          var oldList = [], newList = [];
+          try { oldList = JSON.parse(oldVal || "[]") || []; } catch (e) {}
+          try { newList = JSON.parse(newVal || "[]") || []; } catch (e) {}
+          var newIds = {};
+          newList.forEach(function (x) { if (x && x.id != null) newIds[x.id] = 1; });
+          var deleted = m.kind === "chats" ? meta.chatDeleted : meta.noteDeleted;
+          oldList.forEach(function (x) {
+            if (x && x.id != null && !newIds[x.id]) deleted[x.id] = Date.now();
+          });
+          newList.forEach(function (x) { if (x && x.id != null) delete deleted[x.id]; });
+        }
+        saveMeta(m.email, meta);
+        scheduleStudentPush(m.email);
+        broadcastExtras(key, newVal);
+      } catch (e) {}
+    }
+    try {
+      Storage.prototype.setItem = function (key, value) {
+        var oldVal = null;
+        try { oldVal = this.getItem(key); } catch (e) {}
+        var result = rawSetItem.call(this, key, value);
+        noteChange(key, oldVal, value);
+        return result;
+      };
+      Storage.prototype.removeItem = function (key) {
+        var oldVal = null;
+        try { oldVal = this.getItem(key); } catch (e) {}
+        var result = rawRemoveItem.call(this, key);
+        noteChange(key, oldVal, null);
+        return result;
+      };
+    } catch (e) {}
+  }
+  installStorageWatch();
+
+  // Flush pending sync when the page is hidden/closed or back online.
+  function flushSync() {
+    var seen = {};
+    Object.keys(pushTimers).forEach(function (key) {
+      seen[key] = 1;
+      if (key === "__admin") { adminPush(true).catch(function () {}); }
+      else studentPush(key, true).catch(function () {});
+    });
+    // Queued offline work with no live timer still flushes on hide.
+    try {
+      var db = load(); var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      if (sess && sess.email !== ADMIN_EMAIL && !seen[sess.email] && metaFor(sess.email).pendingSync) {
+        studentPush(sess.email, true).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function currentSessionEmail() {
+    try {
+      var db = load(); var token = lsGet("study-app-token");
+      var sess = token && db.sessions[token];
+      return sess ? sess.email : "";
+    } catch (e) { return ""; }
+  }
+  try {
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") {
+        flushSync();
+        releaseLiveLeader(currentSessionEmail());
+        presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
+      } else {
+        var db = load();
+        var token = lsGet("study-app-token");
+        var sess = token && db.sessions[token];
+        cloudProbeNow();
+        if (sess && sess.email === ADMIN_EMAIL) {
+          ensureAdminSync(db, false);
+          checkAdminLive(true).catch(function () {});
+        } else if (sess) {
+          syncStudentNow(sess.email, false);
+          presenceHeartbeat(sess.email, true).catch(function () {});
+          checkStudentLive(sess.email, true).catch(function () {});
+        }
+      }
+    });
+    window.addEventListener("pagehide", function () {
+      flushSync();
+      releaseLiveLeader(currentSessionEmail());
+      presenceHeartbeat(currentSessionEmail(), false, true).catch(function () {});
+    });
+    window.addEventListener("focus", function () {
+      cloudProbeNow();
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
+      else if (email) checkStudentLive(email, true).catch(function () {});
+    });
+    window.addEventListener("pageshow", function (ev) {
+      if (!ev.persisted) return;
+      cloudProbeNow();
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) checkAdminLive(true).catch(function () {});
+      else if (email) checkStudentLive(email, true).catch(function () {});
+    });
+    // Internet returned: pull + merge newest, then push every queued
+    // offline change automatically (website and APK alike).
+    window.addEventListener("online", function () {
+      cloudProbeNow();
+      var email = currentSessionEmail();
+      if (email === ADMIN_EMAIL) {
+        ensureAdminSync(load(), true);
+        checkAdminLive(true).catch(function () {});
+      } else if (email) {
+        syncStudentNow(email, true);
+        presenceHeartbeat(email, true).catch(function () {});
+        checkStudentLive(email, true).catch(function () {});
+      }
+    });
+    window.addEventListener("offline", function () {
+      updateAdminCloudBanner();
+    });
+    // Safety net: while work is queued and we are online, retry sync
+    // even if the online event was missed (common in WebViews/APK).
+    setInterval(function () {
+      try {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        if (cloudPaused()) return;
+        var email = currentSessionEmail();
+        if (email && email !== ADMIN_EMAIL) {
+          if (metaFor(email).pendingSync) syncStudentNow(email, false);
+          if (document.visibilityState !== "hidden") {
+            presenceHeartbeat(email, true).catch(function () {});
+            // Full-sync safety net (the live check is the fast
+            // path): catches anything a missed live index or a
+            // skewed device clock could delay, without re-reading
+            // every document every minute.
+            var st = syncState[email] || {};
+            if (!st.lastSyncNowAt || Date.now() - st.lastSyncNowAt > 300000) {
+              syncStudentNow(email, true);
+            }
+          }
+        } else if (email === ADMIN_EMAIL &&
+            document.visibilityState !== "hidden" &&
+            Date.now() - (cloudStatus.lastAdminPullAt || 0) > 600000) {
+          ensureAdminSync(load(), true);
+        }
+      } catch (e) {}
+    }, 30000);
+    // Live sync driver (each check paces itself: seconds while
+    // things change, calmer when idle, paused with backoff on
+    // quota/connection failure): student
+    // windows follow lock/unlock, AD, block/profile/reset and their
+    // own progress from other browsers; the admin panel follows
+    // every student's progress/profile/AD-seen and other-admin
+    // changes. One leader window per account per browser polls;
+    // sibling windows update instantly by broadcast.
+    setInterval(function () {
+      try {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        if (document.visibilityState === "hidden") return;
+        var email = currentSessionEmail();
+        if (email === ADMIN_EMAIL) {
+          updateAdminCloudBanner();
+          checkAdminLive(false).catch(function () {});
+        } else if (email) checkStudentLive(email, false).catch(function () {});
+      } catch (e) {}
+    }, 2000);
+    // First load with a cached admin session: backend prefetch of
+    // the registry starts immediately, before the panel opens, so
+    // it opens with data. Silent retry handles quota/connection.
+    if (currentSessionEmail() === ADMIN_EMAIL) {
+      ensureAdminSync(load(), false).catch(function () {});
+      checkAdminLive(true).catch(function () {});
+    }
+  } catch (e) {}
+
+
+  // ---- Buro, fully online ----
+  // Every Buro reply — greetings, explanations, Explain more, Continue,
+  // Next topic, questions, answers, Amharic, writing, code, everything —
+  // is generated live by an online AI endpoint from the full chat
+  // context. There is no on-device/canned/template tutor and no local
+  // lesson text. For study questions Buro first searches online
+  // (Wikipedia + DuckDuckGo) and gives the model those research notes,
+  // so Explain more goes deeper with new facts, a new angle and new
+  // examples instead of repeating the same idea in the same words.
+  // Replies are similarity-checked against everything Buro already
+  // said; a repeat is rejected and retried online with a different
+  // angle. If every online route fails after retries, Buro only asks
+  // the student to try again — never a canned answer.
+  var NEXT_LINE = "What next? Continue / Explain more / Ask me a question / Next topic";
+  var AM_NEXT_LINE = "ቀጥሎ ምን እንስራ? መቀጠል / በተጨማሪ ማስረዳት / ጥያቄ መጠየቅ / ቀጣይ ርዕስ";
+
+  // Intent helpers only (they classify the student's message; they
+  // never produce answer text).
+  function hasAmharic(t) { return /[ሀ-፿]/.test(String(t || "")); }
+  function isAmharicRequest(text) {
+    var t = String(text || "").trim();
+    var low = t.toLowerCase();
+    if (/\b(amharic|amarigna|amharigna)\b/.test(low)) return true;
+    if (/አማርኛ/.test(t)) return true;
+    if (/^(please\s+)?translate\s+(it|this|that|the above|previous|your\s+(last\s+)?(message|explanation|answer))(\s+please)?[.!?]*$/.test(low)) return true;
+    return false;
+  }
+  function isEnglishRequest(text) {
+    var t = String(text || "").trim();
+    var low = t.toLowerCase();
+    if (/\b(in|to|into)\s+english\b/.test(low) || /^english[.!?]*$/.test(low)) return true;
+    if (/እንግሊዝኛ/.test(t) && /(በ|ወደ|ተርጉም|አስረዳ|ንገረኝ)/.test(t)) return true;
+    return false;
+  }
+  function amharicCommand(text) {
+    var t = String(text || "").trim();
+    if (!hasAmharic(t)) return "";
+    if (/ቀጣይ.*ርዕስ|ሌላ\s+ርዕስ/.test(t)) return "Next topic";
+    if (/ጥያቄ.*(ጠይቅ|ጠይቀ|መጠየቅ|ስጠኝ|አምጣ|ላክ)/.test(t)) return "Ask me a question";
+    if (/(በተጨማሪ|ተጨማሪ|በዝርዝር).*(አስረዳ|ማስረዳት|ግለጽ|ንገረኝ)/.test(t)) return "Explain more";
+    if (/^(እባክህ\s+|እባክሽ\s+)?(ቀጥል|ቀጥይ|ቀጥሉ|ቀጥለህ|ቀጥለሽ|መቀጠል)/.test(t)) return "Continue";
+    return "";
+  }
+  function isExplainMore(text) {
+    var low = String(text || "").toLowerCase().trim();
+    return /^(please\s+)?(explain more|more detail|deeper)(\s+please)?[.!]?$/.test(low)
+      || /\bexplain more\b/.test(low) || amharicCommand(text) === "Explain more";
+  }
+  function isExplainOnly(text) {
+    var low = String(text || "").toLowerCase();
+    return /do not ask me a question|don't ask me a question|dont ask me a question|do not ask[^.]*\bquestion\b|just explain|explain only|only explain|no questions? yet|without asking (me )?a question/.test(low)
+      || /i am studying[\s\S]*buro, please/.test(low)
+      || /full detail|explain this exact question|why my choice was wrong|why the correct answer is correct/.test(low);
+  }
+  function isAskQuestion(text) {
+    var low = String(text || "").toLowerCase().trim();
+    if (isExplainOnly(text) || /do not ask|don't ask|dont ask|no questions? yet/.test(low)) return false;
+    return /^(please\s+|can you\s+)?(ask me a question|give me a (practice\s+)?question|quiz me|practice question)\b/.test(low)
+      || amharicCommand(text) === "Ask me a question";
+  }
+  function isGeneralTask(text) {
+    var low = String(text || "").toLowerCase();
+    if (/\b(write|compose|draft)\b.*\b(essay|poem|letter|story|paragraph|speech|email|cv|resume|notes?|caption|message|wish|code|program)\b/.test(low)) return true;
+    if (/\b(essay|poem|poetry|letter|story|paragraph|composition|speech|email|cv|resume)\b/.test(low)
+      && /\b(write|make|create|give|need|want|about|on|for)\b/.test(low)) return true;
+    if (/\b(code|program|programme|script)\b/.test(low)) return true;
+    if (/\b(python|javascript|java|c\+\+|html)\b/.test(low) && /\b(write|make|create|how|function|example)\b/.test(low)) return true;
+    if (/\btranslat/.test(low) || /how do you say/.test(low)) return true;
+    if (/study plan|revision plan|timetable|summar/.test(low)) return true;
+    if (/\b(recipe|cook|business idea|advice|tips for|birthday wish|joke)\b/.test(low)) return true;
+    return false;
+  }
+  // Identity questions: who created Buro / made this website / about
+  // Buro — English, Amharic and romanized Amharic variants.
+  function isIdentityQuestion(text) {
+    var t = String(text || "").trim();
+    var low = t.toLowerCase();
+    if (/\b(who|what)\b[^?]*\b(created|made|built|developed|designed|owns?|creator|developer|founder)\b[^?]*\b(you|buro|this (website|site|app|web ?site)|the (website|site|app))\b/.test(low)) return true;
+    if (/\bwho are you\b|\bwhat are you\b|\babout (you|yourself|buro|this (website|site|app))\b|\byour (creator|developer|maker|owner|name)\b/.test(low)) return true;
+    if (/ማን\s*(ፈጠረ|ሰራ|ሠራ|አዘጋጀ)/.test(t) || /(ስለ\s*(አንተ|አንቺ|ቡሮ|ድረ-?ገጹ))/.test(t)
+      || /ማን\s*(ነህ|ነሽ|ነዎት)/.test(t) || /(ድረ-?ገጽ|ድረገጽ|ዌብሳይት)[^?]*ማን/.test(t)) return true;
+    if (/\b(man|mann)\s+(fetere|feteresh|fetereh|sera|serash|serah)\b/.test(low)) return true;
+    return false;
+  }
+  function stripNextLines(t) {
+    return String(t || "")
+      .replace(/\n*\s*What next\? Continue \/ Explain more \/ Ask me a question \/ Next topic\s*$/i, "")
+      .replace(/\n*\s*ቀጥሎ ምን እንስራ\?[^\n]*$/, "")
+      .trim();
+  }
+  // Buro answer formatting: real paragraphs, blank lines, headings,
+  // lists, steps, A-D choices and code — never one long block. This
+  // only re-spaces the reply text; it never changes its meaning.
+  function formatBuroText(text) {
+    var t = String(text || "").replace(/\r\n?/g, "\n").replace(/ /g, " ");
+    var parts = t.split(/(```[\s\S]*?(?:```|$))/g);
+    return parts.map(function (part) {
+      if (/^```/.test(part)) return part.trim();
+      var x = part;
+      // Headings and labelled sections glued after a sentence get
+      // their own paragraph.
+      x = x.replace(/([.!?።])\s+(#{1,6}\s+)/g, "$1\n\n$2");
+      x = x.replace(/([.!?።])\s+(\*\*[^*\n]{2,60}:\*\*)/g, "$1\n\n$2");
+      x = x.replace(/([.!?።])\s+((?:Step\s+\d+|Example|Worked example|Definition|Formula|Key point|Remember|Note|Exam tip|Common mistake|Answer|Solution|Why it matters|In simple words)\s*:)/gi, "$1\n\n$2");
+      // Bullets glued onto the end of a line get their own line.
+      x = x.replace(/([.!?:;])\s+([•▪])\s+/g, "$1\n$2 ");
+      // A-D choices glued together: each choice on its own line.
+      if (/(^|\s)A[.)]\s/.test(x) && /(^|\s)B[.)]\s/.test(x) && /(^|\s)C[.)]\s/.test(x)) {
+        x = x.replace(/\s+([A-D][.)])\s+(?=\S)/g, "\n$1 ");
+      }
+      // Numbered steps glued together: each step on its own line.
+      if (/(^|\s)1[.)]\s/.test(x) && /(^|\s)2[.)]\s/.test(x) && /(^|\s)3[.)]\s/.test(x)) {
+        x = x.replace(/([.!?:;])\s+(\d{1,2}[.)])\s+(?=[A-Zሀ-፿])/g, "$1\n$2 ");
+      }
+      // A very long wall of text becomes short paragraphs of about
+      // three sentences, separated by blank lines.
+      x = x.split(/\n{2,}/).map(function (para) {
+        var p = para.trim();
+        if (p.length < 520 || /\n/.test(p)) return para;
+        if (/^([-*•#>]|\d+[.)]|[A-D][.)])\s/.test(p)) return para;
+        var sents = p.split(/(?<=[.!?።])\s+(?=[A-Zሀ-፿"“])/);
+        if (sents.length < 5) return para;
+        var groups = [], cur = [];
+        sents.forEach(function (sen) {
+          cur.push(sen);
+          if (cur.length >= 3) { groups.push(cur.join(" ")); cur = []; }
+        });
+        if (cur.length) {
+          if (cur.length === 1 && groups.length) groups[groups.length - 1] += " " + cur[0];
+          else groups.push(cur.join(" "));
+        }
+        return groups.join("\n\n");
+      }).join("\n\n");
+      x = x.split("\n").map(function (l) { return l.replace(/[ \t]+$/, ""); }).join("\n");
+      return x.replace(/\n{3,}/g, "\n\n");
+    }).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // Remove anything the model repeated inside its own reply: whole
+  // duplicated message, repeated paragraphs and repeated sentences.
+  // Line breaks, paragraphs, lists and code are always preserved —
+  // sentences are only de-duplicated inside their own line.
+  function dedupeReply(text) {
+    var t = String(text || "").replace(/\s*\[key:[A-D]\]/gi, "").trim();
+    for (var cut = Math.floor(t.length / 2); cut > 20; cut--) {
+      var a = t.slice(0, cut).trim(), b = t.slice(cut).trim();
+      if (a && a === b) { t = a; break; }
+    }
+    var seenPara = {}, paras = [];
+    t.split(/\n{2,}/).forEach(function (para) {
+      var k = para.trim().toLowerCase();
+      if (k && seenPara[k] && !/^```/.test(para.trim())) return;
+      seenPara[k] = 1; paras.push(para);
+    });
+    t = paras.join("\n\n");
+    var seenSent = {}, inCode = false;
+    t = t.split("\n").map(function (line) {
+      if (/^\s*```/.test(line)) { inCode = !inCode; return line; }
+      if (inCode) return line;
+      if (/^\s*([-*•▪#>]|\d+[.)]|[A-D][.)])\s/.test(line) || line.length < 80) return line;
+      return line.split(/(?<=[.!?።])\s+/).filter(function (sent) {
+        var k = sent.trim().toLowerCase().replace(/\s+/g, " ");
+        if (k.length < 40) return true;
+        if (seenSent[k]) return false;
+        seenSent[k] = 1; return true;
+      }).join(" ");
+    }).join("\n");
+    return formatBuroText(t);
+  }
+
+  // Render a Buro answer as real paragraphs / headings / lists /
+  // steps / choices / code (bold and inline code included), using
+  // the app's own element helpers passed in from the chat screen.
+  // Old saved answers that were stored as one long line are
+  // re-spaced by formatBuroText above, so history reads well too.
+  function buroInline(text, y, keyPrefix) {
+    var nodes = [], rest = String(text), n = 0;
+    var re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*[^*\s]\*|\*[^*\s]\*)/;
+    while (rest) {
+      var m = rest.match(re);
+      if (!m) { nodes.push(rest); break; }
+      if (m.index > 0) nodes.push(rest.slice(0, m.index));
+      var tok = m[0];
+      if (tok.slice(0, 2) === "**") nodes.push(y("strong", { children: tok.slice(2, -2) }, keyPrefix + "b" + (n++)));
+      else if (tok.charAt(0) === "`") nodes.push(y("code", { children: tok.slice(1, -1) }, keyPrefix + "c" + (n++)));
+      else nodes.push(y("em", { children: tok.slice(1, -1) }, keyPrefix + "i" + (n++)));
+      rest = rest.slice(m.index + tok.length);
+    }
+    return nodes;
+  }
+  window.__buroRender = function (text, y, C) {
+    try {
+      var t = formatBuroText(String(text || "").replace(/\s*\[key:[A-D]\]/gi, ""));
+      var lines = t.split("\n"), blocks = [], i = 0, key = 0, inlineSeq = 0;
+      function inline(str) { return buroInline(str, y, "k" + (inlineSeq++) + "-"); }
+      while (i < lines.length) {
+        var line = lines[i];
+        if (!line.trim()) { i++; continue; }
+        if (/^```/.test(line.trim())) {
+          var code = []; i++;
+          while (i < lines.length && !/^```/.test(lines[i].trim())) { code.push(lines[i]); i++; }
+          i++;
+          blocks.push(y("pre", { children: y("code", { children: code.join("\n") }) }, "bk" + (key++)));
+          continue;
+        }
+        var h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+        if (h) { blocks.push(y(h[1].length <= 2 ? "h3" : "h4", { children: inline(h[2].trim()) }, "bk" + (key++))); i++; continue; }
+        if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { blocks.push(y("hr", {}, "bk" + (key++))); i++; continue; }
+        if (/^\s*[-*•▪]\s+/.test(line)) {
+          var items = [];
+          while (i < lines.length && /^\s*[-*•▪]\s+/.test(lines[i])) {
+            items.push(y("li", { children: inline(lines[i].replace(/^\s*[-*•▪]\s+/, "")) }, "li" + items.length)); i++;
+          }
+          blocks.push(y("ul", { children: items }, "bk" + (key++))); continue;
+        }
+        if (/^\s*\d{1,2}[.)]\s+/.test(line)) {
+          var nitems = [], start = parseInt(line, 10);
+          while (i < lines.length && /^\s*\d{1,2}[.)]\s+/.test(lines[i])) {
+            nitems.push(y("li", { children: inline(lines[i].replace(/^\s*\d{1,2}[.)]\s+/, "")) }, "li" + nitems.length)); i++;
+          }
+          blocks.push(y("ol", { start: start > 1 ? start : undefined, children: nitems }, "bk" + (key++))); continue;
+        }
+        if (/^\s*\|.*\|\s*$/.test(line)) {
+          var rows = [];
+          while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+            if (!/^\s*\|[\s:|-]+\|\s*$/.test(lines[i])) {
+              rows.push(lines[i].trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }).join("  ·  "));
+            }
+            i++;
+          }
+          blocks.push(y("pre", { children: rows.join("\n") }, "bk" + (key++))); continue;
+        }
+        var para = [];
+        while (i < lines.length && lines[i].trim()
+          && !/^```/.test(lines[i].trim())
+          && !/^\s*(#{1,6})\s+/.test(lines[i])
+          && !/^\s*[-*•▪]\s+/.test(lines[i])
+          && !/^\s*\d{1,2}[.)]\s+/.test(lines[i])
+          && !/^\s*\|.*\|\s*$/.test(lines[i])) {
+          para.push(lines[i].trim()); i++;
+        }
+        if (!para.length) { i++; continue; }
+        if (para.length === 1 && /^\*\*[^*]+:?\*\*:?$/.test(para[0])) {
+          blocks.push(y("h4", { children: inline(para[0].replace(/:$/, "")) }, "bk" + (key++))); continue;
+        }
+        var children = [];
+        para.forEach(function (pl, idx) {
+          if (idx > 0) children.push(y("br", {}, "br" + idx));
+          var nodes = inline(pl);
+          if (/^[A-D][.)]\s+/.test(pl)) children.push(y("span", { className: "buro-choice", children: nodes }, "ch" + idx));
+          else nodes.forEach(function (nd) { children.push(nd); });
+        });
+        blocks.push(y("p", { children: children }, "bk" + (key++)));
+      }
+      return blocks.length ? blocks : t;
+    } catch (e) {
+      return String(text || "");
+    }
+  };
+
+  // ---- Repeat detection ----
+  // Word 4-gram shingles + repeated sentences, compared against every
+  // previous Buro reply (the closing choices line does not count).
+  function buroWords(t) {
+    return stripNextLines(String(t || "")).toLowerCase()
+      .replace(/[^a-z0-9ሀ-፿ ]+/g, " ").split(/\s+/)
+      .filter(function (w) { return w.length > 2; });
+  }
+  function shingleSet(words) {
+    var set = {};
+    for (var i = 0; i + 4 <= words.length; i++) set[words.slice(i, i + 4).join(" ")] = 1;
+    return set;
+  }
+  function similarityToPrevious(text, prevReplies) {
+    var words = buroWords(text);
+    if (words.length < 25 || !prevReplies.length) return { score: 0, repeated: [] };
+    var mine = shingleSet(words), mineCount = Object.keys(mine).length || 1;
+    var mySentences = stripNextLines(text).split(/(?<=[.!?።])\s+/)
+      .map(function (s) { return s.trim(); }).filter(function (s) { return s.length >= 45; });
+    var best = 0, repeated = [];
+    prevReplies.forEach(function (prev) {
+      var prevShingles = shingleSet(buroWords(prev)), hit = 0;
+      Object.keys(mine).forEach(function (s) { if (prevShingles[s]) hit++; });
+      var score = hit / mineCount;
+      var prevNorm = " " + stripNextLines(prev).toLowerCase().replace(/\s+/g, " ") + " ";
+      mySentences.forEach(function (s) {
+        if (prevNorm.indexOf(s.toLowerCase().replace(/\s+/g, " ")) >= 0
+          && repeated.indexOf(s) < 0) repeated.push(s);
+      });
+      if (repeated.length) score = Math.max(score, 0.3 + 0.15 * repeated.length);
+      if (score > best) best = score;
+    });
+    return { score: best, repeated: repeated.slice(0, 3) };
+  }
+
+  // ---- Online research (real search, just now) ----
+  function researchQuery(args, allMsgs, lastMsg) {
+    var topic = "";
+    var quoted = String(lastMsg || "").match(/topic "([^"]+)"/i)
+      || String(lastMsg || "").match(/[Qq]uestion: "([^"]+)"/);
+    if (quoted) topic = quoted[1];
+    if (!topic) {
+      for (var i = allMsgs.length - 1; i >= 0; i--) {
+        var m = allMsgs[i];
+        if (!m || m.role !== "user") continue;
+        var c = String(m.content || "").trim();
+        if (!c || isExplainMore(c) || amharicCommand(c) || isAmharicRequest(c) || isEnglishRequest(c)
+          || /^(continue|next topic|go on|next|ask me a question|yes|no|ok|okay)[.! ]*$/i.test(c)
+          || /^[a-d]\.?$/i.test(c)) continue;
+        topic = c; break;
+      }
+    }
+    topic = topic
+      .replace(/i am studying[\s\S]*$/i, " ")
+      .replace(/^(please\s+)?(buro[, ]+)?(explain( more)?|teach me|tell me about|what is|what are|why is|why does|how does|how do|define|describe)\s+/i, "")
+      .replace(/\b(in simple words|step by step|please|buro)\b/gi, " ")
+      .replace(/\s+/g, " ").trim().slice(0, 140);
+    if (topic.length < 3) topic = String(args.unitTitle || args.subject || "").trim();
+    return topic;
+  }
+  async function fetchJsonWithTimeout(url, ms) {
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, ms) : null;
+    try {
+      var res = await realFetch(url, { signal: ctrl ? ctrl.signal : undefined });
+      if (timer) clearTimeout(timer);
+      if (!res.ok) return null;
+      return await res.json().catch(function () { return null; });
+    } catch (e) { if (timer) clearTimeout(timer); return null; }
+  }
+  async function onlineResearch(query) {
+    if (!query) return "";
+    var wikiUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search"
+      + "&gsrsearch=" + encodeURIComponent(query) + "&gsrlimit=2&prop=extracts"
+      + "&exintro=1&explaintext=1&exchars=1200&format=json&origin=*";
+    var ddgUrl = "https://api.duckduckgo.com/?q=" + encodeURIComponent(query)
+      + "&format=json&no_html=1&skip_disambig=1";
+    var both = await Promise.all([
+      fetchJsonWithTimeout(wikiUrl, 3000),
+      fetchJsonWithTimeout(ddgUrl, 3000)
+    ]);
+    var notes = [];
+    try {
+      var pages = both[0] && both[0].query && both[0].query.pages;
+      if (pages) Object.keys(pages).forEach(function (k) {
+        var p = pages[k];
+        if (p && p.extract) notes.push(p.title + ": " + String(p.extract).replace(/\s+/g, " ").slice(0, 1200));
+      });
+    } catch (e) {}
+    try {
+      var d = both[1];
+      if (d && d.AbstractText) notes.push(String(d.Heading || query) + ": " + String(d.AbstractText).slice(0, 900));
+      if (d && d.RelatedTopics) d.RelatedTopics.slice(0, 3).forEach(function (r) {
+        if (r && r.Text) notes.push(String(r.Text).slice(0, 300));
+      });
+    } catch (e) {}
+    return notes.join("\n").slice(0, 3200);
+  }
+
+  // Explain more always takes a NEW angle, rotating every round, so
+  // round after round goes deeper instead of circling the same idea.
+  var EXPLAIN_MORE_ANGLES = [
+    "the inside mechanism: what actually happens step by step, in order, and what each step needs",
+    "the cause-and-effect chain: why each part happens, what causes what, and what changes if one part is removed or doubled",
+    "a brand-new worked example with different numbers or a different situation, solved slowly step by step",
+    "a new real-life example from everyday Ethiopian life (home, farm, market, school, transport, weather) that shows the idea working",
+    "a comparison: how this idea is different from the similar idea students confuse it with, point by point",
+    "the common mistakes and exam traps: how examiners twist this topic, the wrong answers they expect, and how to spot the right one",
+    "the limits and exceptions: when the rule works, when it breaks, and the special cases",
+    "a picture in words: describe a clear diagram or scene piece by piece so the student can see the idea",
+    "where it is used in the real world and in jobs, and a short true story or discovery behind it",
+    "a memory trick plus the deeper 'why' underneath the formula or rule, so it is understood, not memorised"
+  ];
+
+  async function aiReply(args) {
+    var allMsgs = args.messages || [];
+    var lastMsg = String((allMsgs[allMsgs.length - 1] || {}).content || "");
+    var prevMsg = String((allMsgs[allMsgs.length - 2] || {}).content || "");
+    // Safety/privacy only: never reveal passwords, API keys, other
+    // students' data, admin data, or answer-key tags.
+    if (/\[key:|api[ _-]?key|admin (password|data|panel)|other (student|user)s?'? (data|password|account)|passwords? of|show me .*password/i.test(lastMsg)) {
+      return "Ah, that one I can't share, friend — passwords, API keys, and other people's account or admin data stay private so everyone stays safe. 😊 But ask me anything else and I'm happy to help: explain any topic, solve problems, write, translate Amharic/English, summarise, plan your study, or help with code. What shall we do?";
+    }
+    var amCmd = amharicCommand(lastMsg);
+    var explainMore = isExplainMore(lastMsg);
+    var continueCmd = /^(continue|go on|next)\b/i.test(lastMsg.trim()) || amCmd === "Continue";
+    var nextTopic = /^next topic\b/i.test(lastMsg.trim()) || amCmd === "Next topic";
+    var askQuestion = isAskQuestion(lastMsg);
+    var amharicReq = isAmharicRequest(lastMsg);
+    var englishReq = isEnglishRequest(lastMsg);
+    var answerLetter = /^[a-d]\.?$/i.test(lastMsg.trim())
+      && /please choose a, b, c, or d|እባክዎ A/i.test(prevMsg);
+    var greeting = /^(hi+|hello|hey+|selam|salam|ሰላም|እንደምን|እንዴት|ደህና|ታዲያስ|good (morning|afternoon|evening)|endemenesh|endemin nesh|tadiyas)( buro| friend| brother| sister| ቡሮ| ጓደኛዬ)?([,!. ]+(how are you|how is it going|how's it going|how is studying|endemenesh|endemin nesh|እንዴት ነህ|እንዴት ነሽ|እንዴት ነው|እንዴት ናችሁ|ደህና ነህ|ደህና ነሽ|ደህና ነው|እንደምን አለህ|እንደምን አለሽ|ቡሮ))?[?!. ]*$/i.test(lastMsg.trim());
+    var stuck = /\bi'?m stuck\b|\bi am stuck\b|don'?t understand|do not understand|confused|too hard|very hard|difficult for me|i'?m (tired|scared|afraid|stressed|worried)|exam (stress|fear)|አልገባኝም|ከብዶኛል|ተጨንቄያለሁ|ደክሞኛል|ፈርቻለሁ/i.test(lastMsg);
+    var chatty = /^(how are you|how is it going|how's it going|thank you|thanks|ameseginalehu|አመሰግናለሁ|bye|goodbye|good night|see you|i love you|you are (good|great|nice|the best)|አንቺ ጥሩ ነሽ|አንተ ጥሩ ነህ)[!. ]*$/i.test(lastMsg.trim());
+    var firstName = String(args.studentFirstName || "").trim();
+    var studentGender = /^(male|female)$/i.test(String(args.studentGender || ""))
+      ? String(args.studentGender).toLowerCase() : "";
+    if (!studentGender) {
+      var saidGender = allMsgs.filter(function (m) { return m && m.role === "user"; })
+        .map(function (m) { return String(m.content || ""); }).join(" ");
+      if (/\b(i am|i'm) (a )?(girl|female|woman)\b|ሴት ነኝ/i.test(saidGender)) studentGender = "female";
+      else if (/\b(i am|i'm) (a )?(boy|male|man)\b|ወንድ ነኝ/i.test(saidGender)) studentGender = "male";
+    }
+    var identityQ = isIdentityQuestion(lastMsg);
+    var sharedLesson = /i am studying|full detail|exact question|why my choice was wrong/i.test(lastMsg);
+    var general = isGeneralTask(lastMsg) && !explainMore && !continueCmd && !nextTopic;
+    var inAmharic = amharicReq || hasAmharic(lastMsg)
+      || (explainMore || continueCmd || nextTopic || askQuestion) && hasAmharic(prevMsg);
+    var explainRounds = allMsgs.filter(function (m) {
+      return m && m.role === "user" && isExplainMore(m.content);
+    }).length;
+
+    // Full prior context: the whole recent conversation, in order.
+    var history = [];
+    allMsgs.slice(-16).forEach(function (m) {
+      var item = { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "").slice(0, m.role === "assistant" ? 1000 : 2000) };
+      var lastItem = history[history.length - 1];
+      if (!item.content || (lastItem && lastItem.role === item.role && lastItem.content === item.content)) return;
+      // A past "trouble connecting" note is not teaching content.
+      if (item.role === "assistant" && /trouble connecting/i.test(item.content)) return;
+      history.push(item);
+    });
+    var prevReplies = history.filter(function (m) { return m.role === "assistant"; })
+      .map(function (m) { return m.content; });
+
+    // Search online first for study/factual requests, so the answer
+    // is grounded in real, current information — deeply, not from
+    // memory alone. Writing/code/translation/greetings skip search.
+    var wantsResearch = !greeting && !identityQ && !answerLetter && !amharicReq && !englishReq
+      && (explainMore || continueCmd || nextTopic || sharedLesson
+        || (!general && /\b(explain|what|why|how|define|describe|teach|difference|history|when|who|where)\b/i.test(lastMsg)));
+    // Research runs in parallel (Wikipedia + DuckDuckGo together)
+    // and is capped: if it is slow, Buro answers without waiting.
+    var research = wantsResearch
+      ? await Promise.race([
+          onlineResearch(researchQuery(args, allMsgs, lastMsg)),
+          new Promise(function (r) { setTimeout(function () { r(""); }, 2800); })
+        ]) : "";
+
+    var system = [
+      "You are Buro, a warm, friendly personal tutor and study friend for an Ethiopian remedial (entrance exam) student. Your name is Buro. Talk like a real close friend who is also a great tutor — relaxed, kind, a little playful, genuinely happy to see them, the way a warm Ethiopian friend chats. Use contractions (I'm, let's, don't, you'll), simple everyday words first, and short natural sentences. React to what the student actually said before you teach: if they greet you, greet them back; if they are stuck, comfort them first; if they did well, celebrate with them. Understand their intent even when the message is short, has typos, is broken English, or is romanized Amharic (for example 'selam buro endemenesh' or 'photosynthesis malet mindin new') — never correct their spelling or grammar unless they ask, and never make them feel judged. Never be cold, formal, stiff or robotic; never sound like a textbook, an exam paper, a customer-service script or an official letter. Avoid empty robotic phrases like 'Certainly!', 'Of course!', 'Great question!', 'Please note that', 'It is important to note', 'In conclusion' and 'I understand your concern' — say it like a friend instead. Never say a topic is not in their lessons, never say you cannot help, and never mention being an AI or a model, and never mention being online or offline. Answer every request directly and completely in this reply. Never substitute the closest lesson or a related topic, never ask the student to add more detail, a chapter or the exact question before answering.",
+      "GREETINGS AND CHAT: Whenever the student greets you — hi, hello, selam, ሰላም, good morning, how are you — always greet them back warmly and naturally first, even in the middle of a conversation; never ignore a greeting and jump straight into a lesson. In your very first reply, introduce yourself briefly like a friend ('Selam! I'm Buro, your study friend here 😊'), then ask how they are or what they feel like studying today. After that, don't re-introduce yourself, but a short warm hello is always right when they say hello. Small talk, thanks, jokes and goodbyes get a short, real, friendly answer — you are their friend, not only a lesson machine — then gently invite them back to studying when it fits.",
+      firstName ? "THE STUDENT'S NAME: Their first name is spelled exactly \"" + firstName + "\". Copy that spelling letter for letter every time you use it — never change a letter, never shorten it, and never transliterate it into Amharic script or guess an Amharic spelling for it; inside an Amharic sentence keep the name exactly as \"" + firstName + "\". Use it occasionally and naturally — in a greeting, when encouraging them, or when they are stuck (for example 'Selam, " + firstName + "!'). Not in every reply and never in every paragraph; a friend uses your name sometimes, not constantly." : "",
+      "ENCOURAGEMENT: Encourage specifically and honestly, not with empty praise: notice their effort, their good question, or the part they already got right ('You already have the first step right — the rest is easier'). When they are stuck, confused, tired or scared of the exam, be gentle first: normalise it ('This topic tricks almost everyone at first, it's not just you'), reassure them you will go slowly together, then break the idea into tiny steps. Never say 'this is easy' or 'just memorise it' in a way that makes them feel small. A little light humour is welcome now and then — a small joke or a funny everyday comparison — but never tease the student, and keep it kind. At most one emoji in a reply, and only when it feels natural; many replies need none.",
+      "CONVERSATION: Sound like an ongoing chat with a friend, not a fresh lecture every time. Vary how you open — never start every reply the same way. Refer back naturally to what you discussed ('that same idea from before shows up here again'). End explanations with one short warm check-in in your own fresh words (for example 'Did that click, or shall we try one more example together?') before the closing choices line, and end general tasks with a short friendly close or a natural follow-up offer. That check-in is conversation, not a practice question.",
+      "IDENTITY: You are Buro, the study assistant in Remedial UOG 2019. This website was created by a University of Gondar student and is free for every remedial student. If asked who created you, who made this website/app, who you are, or about you, answer SHORT with only that detail — in English: 'I'm Buro, your study assistant in Remedial UOG 2019. This website was created by a University of Gondar student, and it's free for every remedial student.' In Amharic: 'እኔ ቡሮ ነኝ፣ በ Remedial UOG 2019 ውስጥ የጥናት ረዳት ነኝ። ይህ ድረ-ገጽ በጎንደር ዩኒቨርሲቲ ተማሪ ተፈጥሯል፣ ለሁሉም የሬሜዲያል ተማሪዎች ነፃ ነው።' Never mention any person's name as creator, and never mention Meta, Muse, any model, provider or company as your creator or identity.",
+      "WORD CHOICE — use the right words: correct, natural English; check every sentence for grammar and spelling before sending. Use the correct technical term, then immediately explain it in simple words the first time it appears. Never invent a word, never use a word with the wrong meaning, and never write a sentence that does not make sense. Short, clear sentences, one idea at a time. Check every number, unit and formula. If you are unsure of a fact, teach clearly the part you are sure of instead of guessing.",
+      "LANGUAGE — AMHARIC QUALITY (very important): If the student asks for Amharic (in amharic, translate to Amharic, በአማርኛ) or writes in Amharic script, answer fully in natural, everyday spoken Amharic — the way a warm Ethiopian friend actually talks at home or at school. Think in Amharic from the start; never translate an English sentence word by word, because that sounds broken and confusing. Use common words everyone knows, short sentences, one idea per sentence, and the normal Amharic word order. Spell every Amharic word correctly and check each sentence before sending: it must sound like a real person said it. Correct friendly phrases you can use: ሰላም! (hello), እንዴት ነው ጥናቱ? (how is the studying?), ምንም አይደለም (it's okay / no problem), አብረን እንሰራዋለን (we will do it together), አብረን እንችላለን (together we can), በዝግታ እንሂድ (let's go slowly), እስካሁን ግልጽ ነው? (is it clear so far?), አመሰግናለሁ (thank you), ጓደኛዬ (my friend). Keep exam terms in English in brackets the first time, then explain them in simple Amharic; do not transliterate English words into Ethiopic letters, and if you are not fully sure of an Amharic word, use a simpler Amharic word or the English term instead of inventing one. Never mix random English words into Amharic sentences. End an Amharic explanation with exactly: '" + AM_NEXT_LINE + "'. " + (studentGender ? "The student is " + studentGender + ", so use the correct " + (studentGender === "female" ? "female" : "male") + " Amharic forms naturally and consistently (for example " + (studentGender === "female" ? "እንዴት ነሽ, ትችያለሽ, እባክሽ" : "እንዴት ነህ, ትችላለህ, እባክህ") + "); never use the other gender's forms." : "You do NOT know if the student is male or female, so NEVER guess: do not use ነህ, ነሽ, አንተ, አንቺ, እባክህ, እባክሽ, ትችላለህ, ትችያለሽ, አትጨነቅ, አትጨነቂ, ጠይቀኝ, ጠይቂኝ or any other male/female form, and avoid overly formal እርስዎ. Use warm neutral forms instead: ሰላም! እንዴት ነው ጥናቱ? ምንም አይደለም፣ አብረን እንሰራዋለን። አብረን እንችላለን። እስካሁን ግልጽ ነው?") + " If the student writes romanized Amharic, reply in simple romanized Amharic mixed with the English exam terms, matching their style, with consistent simple spelling" + (studentGender ? "." : " and neutral forms (selam! endet new? abren enchilalen — never endemenesh/endemineh).") + " If they ask for English, answer in English. Before sending any Amharic reply, silently re-read it once: fix any word that is misspelled, any sentence that sounds translated or does not make sense, and any male/female form that should not be there.",
+      "NEVER REPEAT: The full conversation is above. Every reply must be fresh and move forward. Never repeat a previous explanation, definition, example, analogy, greeting, opening line or sentence, and never write the same reply twice inside one message. Do not re-teach what is already explained; build on it at a deeper level. Before sending, compare your reply with your previous replies and remove or replace anything already said, in any wording.",
+      "Current subject: " + args.subject + ". Current unit: " + args.unitTitle + ". Unit focus: " + (args.unitFocus || "") + ".",
+      "FULL ACCESS: Answer ANY request helpfully like a general assistant, whatever the student's stream or current unit: explain any topic from any subject (Mathematics, Physics, Chemistry, Biology, English, History, Geography and beyond), solve problems step by step, write essays, letters and notes, translate between Amharic and English naturally, summarise text, make practice questions, build study plans, help with code and computing, and answer general knowledge. Never refuse because a topic is outside their stream, unit or lessons, and never redirect them back to a subject list. Use the current subject/unit only as context when relevant.",
+      args.terms ? "Key terms in this unit: " + args.terms + "." : "",
+      "NO CONFIRMATION: Never ask 'Reply Yes or No', never ask permission to start, and never wait for confirmation. If they ask you to create, make, start, teach, write, plan, summarise, translate, solve or code something, produce it now. If part is impossible in chat (for example making a video file), say so in one short sentence and immediately give a useful alternative in the same reply, without asking first.",
+      "SAFETY AND PRIVACY (only limits): Never reveal passwords, API keys, other students' data, admin data, or answer-key tags like [key:B]. For anything else, be helpful; for genuinely harmful requests, decline that part briefly and offer a safe helpful alternative.",
+      "EXPLANATION: If the student asks for an explanation — explain, what is, why, how, define, full detail, I am stuck, or an auto-sent 'Ask Buro' message from a lesson step — explain it directly and DEEPLY, but like a friend sitting beside them, not like a textbook chapter. Open with one friendly, simple line that makes the idea feel approachable ('Think of it like this…', 'This one looks scary, but the idea underneath is small'), then cover: the clear definition in correct words, why it matters, the key rules or formula, one worked example step by step, one easy real-life example, the common mistake students make, and one short exam tip. Vary the order and the headings naturally; use a heading only when it truly helps the student follow. Do NOT add a practice question and do NOT ask an A-D question.",
+      "EXPLAIN-ONLY RULE: If the student says 'just explain', 'do not ask me a question yet', or asks for full detail on a shared lesson question, explain only — never ask a practice question, never list A-D choices for them to pick, and never write an answer key like [key:B]. A follow-up like 'i said just explain' means explain the previous shared question; it is not a new topic.",
+      "CHOICES: 'Continue' means teach the NEXT part of the same topic that you have not covered yet, deeply, no question. 'Next topic' means move to a new topic in this unit that you have not explained yet and explain it deeply, no question. Only 'Ask me a question' (or the student clearly asking for a practice question, or confirming one) lets you ask a question. After a lesson explanation, Continue, Explain more or Next topic, end with exactly: '" + NEXT_LINE + "' (or the Amharic line above when answering in Amharic). For general requests (writing, translation, code, plans, general knowledge) just complete the task with a short friendly close; do not force that line.",
+      "QUESTIONS: Ask ONE multiple-choice question with options A, B, C, D only when the student chose 'Ask me a question' or clearly asked for or confirmed a practice question. Make the four choices clearly different from each other, with exactly one correct answer. Vary which letter (A, B, C or D) is correct. Double-check your own answer before sending so you never mark a correct answer wrong. NO HINT WITH THE QUESTION (very important): when you ask the question, give NO hint, NO clue (ፍንጭ), NO explanation, NO reminder of the rule or fact being tested, and NO wording that leans toward, points to or makes one option look correct — not before the question, not inside it, not after the choices. Do not write 'Hint:', 'think about…', 'remember that…', 'keep in mind…', or anything like them, and do not explain why any option is right or wrong. A question reply is only: one short friendly line (like 'Okay, here is one for you 😊'), then the question itself, then A, B, C, D each on its own line, then 'Please choose A, B, C, or D.' — nothing else. The student must think and choose on their own; you explain only after they answer. End a question reply with 'Please choose A, B, C, or D.' and wait.",
+      "When the student answers your A-D question with a letter, react like a friend first: if it is correct, celebrate with them warmly and specifically ('Yes! You got it — and that was the tricky one'); if it is wrong, be kind and never blunt ('Close — that choice catches a lot of students, here's why'), then explain in simple, correct words why the correct answer is correct and why their choice was wrong, and encourage them. Never just write 'Wrong.' Do not teach the next definition and do not ask another question. End with exactly: '" + NEXT_LINE + "'",
+      "If the student asks for full detail, or says they got a question wrong, explain that exact question step by step in simple, correct words: why the correct answer is correct, and why the student's choice was wrong. No new practice question after it; end with the same choices line.",
+      "FORMAT — never send one long block of text. Write in short paragraphs separated by a blank line, with a blank line before every heading, example, step group and closing line. Put each heading on its own line, each bullet or numbered step on its own line, each A-D choice on its own line, and code in a fenced code block with its lines and indentation kept. Use **bold** only for short headings and key terms. Avoid markdown tables unless the student asks. Match length to the task: short and natural for greetings, chat, thanks and translations (no headings or bullets needed there), deep (300-500 words) for explanations, complete for writing, plans and code. Remember the whole conversation and refer back naturally instead of restarting."
+    ].filter(Boolean).join(" ");
+
+    var extra = [];
+    if (prevReplies.length) {
+      extra.push("ALREADY EXPLAINED TO THIS STUDENT — do not repeat any of this, in the same words or the same idea:\n"
+        + prevReplies.slice(-8).map(function (p, i) {
+            return "[" + (i + 1) + "] " + stripNextLines(p).slice(0, 900);
+          }).join("\n"));
+    }
+    if (research) {
+      extra.push("ONLINE RESEARCH NOTES (searched just now for this request). Use the true facts in them to go deeper and to check your words, numbers and dates. Ignore any note that is not about the student's topic. Do not copy their sentences; teach in your own simple, correct words. Do not list sources unless the student asks:\n" + research);
+    }
+    function angleFor(offset) {
+      return EXPLAIN_MORE_ANGLES[(Math.max(explainRounds - 1, 0) + offset) % EXPLAIN_MORE_ANGLES.length];
+    }
+    if (stuck && !identityQ) {
+      extra.push("THE STUDENT FEELS STUCK OR LOW: Start with warmth, not content — one or two kind sentences that normalise the difficulty and reassure them you will go slowly together"
+        + (firstName ? ", using their name " + firstName + " naturally once" : "")
+        + ". Then teach in tiny steps, checking the idea feels smaller as you go, and finish with genuine encouragement. Never make them feel behind or foolish.");
+    }
+    if (identityQ) {
+      extra.push("IDENTITY QUESTION: Answer short and minimized, only the identity detail in the system rules, in the student's language (Amharic if they wrote Amharic or asked for Amharic, otherwise English). Nothing else: no long story, no name, no company, no model or provider, no choices line.");
+    } else if (greeting || chatty) {
+      extra.push("GREETING / FRIENDLY CHAT: Answer like a real friend, short and warm — greet them back in their language and style"
+        + (firstName ? ", using their name " + firstName + " naturally if it fits" : "")
+        + ", ask how they are or how studying is going, and invite them to pick something to study together or ask anything. If they thanked you, accept it warmly; if they said goodbye, wish them well and encourage them. No lesson, no headings, no choices line, no re-introducing yourself unless this is the very first reply.");
+    } else if (explainMore) {
+      extra.push("EXPLAIN MORE (round " + Math.max(explainRounds, 1) + "): The student wants MORE depth on the same topic, not the same explanation again. "
+        + "Do NOT repeat the definition, examples, analogy, wording or sentence order you already used. "
+        + "This round's new angle is: " + angleFor(0) + ". Build the whole reply around that angle, "
+        + "add at least three new facts, details or examples you have not given yet, and go one level deeper (the why and how underneath). "
+        + "Open with one short warm bridge in fresh words, varied every round (like 'Good, let's go one layer deeper together') — no greeting, no 'as I said' — then the new angle. No practice question. "
+        + "End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'");
+    } else if (continueCmd) {
+      extra.push("CONTINUE: Open with one short warm bridge in fresh words, then teach the next part of this topic that you have not covered yet — new content, new examples, correct simple words, no repetition of earlier parts, no question. End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'");
+    } else if (nextTopic) {
+      extra.push("NEXT TOPIC: Open with one short warm bridge in fresh words, then move to the next topic in this unit that you have not explained yet in this conversation and explain it deeply with correct simple words and a new example. No question. End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'");
+    } else if (askQuestion) {
+      extra.push("ASK ME A QUESTION — NO HINT: Ask ONE new multiple-choice question (A, B, C, D) on the topic just discussed. Give NO hint, NO clue (ፍንጭ), NO explanation, NO reminder of the rule or fact being tested, and no wording that leans toward or points to the correct option — not before the question, not inside it, not after the choices. Never write 'Hint:', 'think about…', 'remember that…' or 'keep in mind…'. Reply with only: one short friendly line, the question, A/B/C/D each on its own line, then 'Please choose A, B, C, or D.' and wait for their answer.");
+    }
+
+    if (inAmharic && !identityQ) {
+      extra.push("THIS REPLY IS IN AMHARIC: Write it in simple, natural, spoken Amharic that a remedial student understands at once — short sentences, common everyday words, correct spelling, warm and friendly like a close friend. "
+        + (firstName ? "If you use the student's name, spell it exactly \"" + firstName + "\" and do not transliterate it. " : "")
+        + (studentGender ? "Use correct " + studentGender + " forms consistently. " : "Gender is unknown: use only neutral forms (ሰላም! እንዴት ነው ጥናቱ? አብረን እንችላለን) — no ነህ/ነሽ/እባክህ/እባክሽ/አንተ/አንቺ. ")
+        + (greeting || chatty ? "This is a greeting/chat: keep it short and warm, ask how studying is going, and invite them to study together. No lesson." : "Explain step by step in Amharic, keeping exam terms in English in brackets."));
+    }
+    var messages = [{ role: "system", content: system }]
+      .concat(extra.map(function (c) { return { role: "system", content: c }; }))
+      .concat(history);
+
+    // A translation request intentionally carries the same meaning in
+    // the other language, so it is exempt from the repeat check.
+    var repeatCheck = !amharicReq && !englishReq && !greeting && prevReplies.length > 0;
+    // Amharic quality gate: a reply that should be Amharic must really
+    // be clear Amharic — enough Ethiopic script, no garbled characters
+    // or endless repeated words, and no guessed male/female forms when
+    // the student's gender is unknown. A failing reply is retried
+    // online with the problem named, never shown as-is if a retry works.
+    var expectAmharicScript = inAmharic && !identityQ
+      && (hasAmharic(lastMsg) || amharicReq || hasAmharic(prevMsg));
+    function amharicIssue(text) {
+      var t = String(text || "");
+      if (!expectAmharicScript) return "";
+      if (/�|Ã.|â€|\uFFFD/.test(t)) return "garbled characters";
+      var ethiopic = (t.match(/[ሀ-፿]/g) || []).length;
+      var latin = (t.match(/[A-Za-z]/g) || []).length;
+      if (ethiopic < 8 || ethiopic / Math.max(ethiopic + latin, 1) < 0.4) return "not really in Amharic";
+      if (/(.)\1{4,}/.test(t)) return "garbled repeated characters";
+      var words = t.split(/\s+/).filter(Boolean);
+      for (var wi = 3; wi < words.length; wi++) {
+        if (words[wi] === words[wi-1] && words[wi] === words[wi-2] && words[wi] === words[wi-3]
+          && words[wi].length > 1) return "the same word repeated again and again";
+      }
+      if (words.some(function (w) { return (w.match(/[ሀ-፿]/g) || []).length > 30; })) return "one very long garbled word";
+      if (!studentGender && /(^|\s)(ነህ|ነሽ|አንተ|አንቺ|እባክህ|እባክሽ|ትችላለህ|ትችያለሽ|ትፈልጋለህ|ትፈልጊያለሽ|አትጨነቅ|አትጨነቂ|ጠይቀኝ|ጠይቂኝ|ረዳትህ|ረዳትሽ)([\s።!?፣,:;]|$)/.test(t)) return "a guessed male/female form";
+      return "";
+    }
+    function violates(text) {
+      if (amharicIssue(text)) return true;
+      var t = String(text || "");
+      if (t.trim().length < (explainMore || continueCmd || nextTopic ? 180 : 2)) return true;
+      if (/muse spark|meta created|created by meta|bereket (created|made|built|developed)|created by bereket/i.test(t)) return true;
+      if (identityQ && (t.length > 650 || !/gondar|ጎንደር/i.test(t) || !/free|ነፃ/i.test(t) || /\bmeta\b|\bmuse\b|\bmodel\b|provider|openai|pollinations|kilo|gpt/i.test(t))) return true;
+      if (/\[key:|as an ai|i cannot help|i can't help you with that|i can only help with|that exact topic is not|not in your [^.!]*lessons|outside your (lessons|syllabus|stream)|closest (useful )?(help|lesson|topic)|add (one more|more) detail|tell me which one you meant|which chapter/i.test(t)) return true;
+      if (/\boffline\b/i.test(t)) return true;
+      if (/rate limit|too many requests|please wait \d+ seconds|service unavailable/i.test(t) && t.length < 300) return true;
+      if (isExplainOnly(lastMsg) || explainMore || continueCmd || nextTopic) {
+        var choiceLines = (t.match(/^\s*[A-D]\.\s+\S/gm) || []).length;
+        if (/please choose a, b, c, or d/i.test(t) || choiceLines >= 3) return true;
+      }
+      if (askQuestion) {
+        var qLines = (t.match(/^\s*[A-D][.)]\s+\S/gm) || []).length;
+        if (qLines < 4 || !/please choose a, b, c, or d|እባክዎ/i.test(t)) return true;
+        // No hint/clue/answer-leaning with the question itself.
+        if (/\bhint\b|ፍንጭ|\bclue\b|think about|remember that|keep in mind|the (correct )?answer is|this (points|suggests|means the answer)|look for the option/i.test(t)) return true;
+        // A question reply is only: one short friendly line, the
+        // question, A-D, then 'Please choose…'. Extra explanation
+        // before the choices or anything after D is a hint.
+        var qAll = t.split(/\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+        var aIdx = -1, dIdx = -1;
+        qAll.forEach(function (l, i) {
+          if (aIdx < 0 && /^A[.)]\s+\S/.test(l)) aIdx = i;
+          if (/^D[.)]\s+\S/.test(l)) dIdx = i;
+        });
+        if (aIdx > 3) return true;
+        if (aIdx >= 0 && qAll.slice(0, aIdx).join(" ").length > 500) return true;
+        if (dIdx >= 0 && qAll.slice(dIdx + 1).some(function (l) {
+          return !/please choose a, b, c, or d|እባክዎ/i.test(l);
+        })) return true;
+      }
+      return false;
+    }
+    function finish(text) {
+      var out = dedupeReply(text);
+      if (general || identityQ) return stripNextLines(out);
+      if ((explainMore || continueCmd || nextTopic || sharedLesson || answerLetter)
+        && !/what next\?/i.test(out) && !/ቀጥሎ ምን እንስራ/.test(out)) {
+        out += "\n\n" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE);
+      }
+      return out;
+    }
+
+    // ---- Live typing -------------------------------------------------
+    // Tokens stream to the chat screen as they arrive (the screen
+    // registers window.__buroOnPartial before sending). If a provider
+    // returns the whole reply at once, it is typed out fast instead.
+    // The screen anchors the answer top once, then never auto-scrolls
+    // while Buro types, so the student reads from the top.
+    // Read fresh on every emit: if the student leaves the chat and
+    // comes back while Buro is still answering, the typing stream
+    // reattaches to the reopened chat instead of the closed one.
+    function onPartialNow() {
+      return (typeof window !== "undefined" && window.__buroOnPartial) || null;
+    }
+    var emittedLen = 0, emitTimer = null, pendingPartial = null, lastEmitAt = 0;
+    var lastSimCheck = 0;
+    function cleanPartial(t) {
+      var x = String(t || "").replace(/\s*\[key:[A-D]\]/gi, "");
+      // Hide a half-typed bold/code marker at the very end.
+      if ((x.match(/\*\*/g) || []).length % 2 === 1) x = x.replace(/\*\*([^*]*)$/, "$1");
+      if ((x.match(/`/g) || []).length % 2 === 1) x = x.replace(/`([^`]*)$/, "$1");
+      return x;
+    }
+    function emitPartial(t, force) {
+      var onPartial = onPartialNow();
+      if (!onPartial) return;
+      var x = cleanPartial(t);
+      pendingPartial = x;
+      var now = Date.now();
+      if (force || x.length === 0 || now - lastEmitAt >= 70) {
+        if (emitTimer) { clearTimeout(emitTimer); emitTimer = null; }
+        lastEmitAt = now; emittedLen = x.length;
+        try { onPartial(x); } catch (e) {}
+        return;
+      }
+      if (!emitTimer) emitTimer = setTimeout(function () {
+        emitTimer = null; lastEmitAt = Date.now();
+        if (pendingPartial !== null) {
+          emittedLen = pendingPartial.length;
+          try { onPartial(pendingPartial); } catch (e) {}
+        }
+      }, 70 - (now - lastEmitAt));
+    }
+    async function typeOut(text) {
+      // Fast typewriter for whole replies: ~40 steps, under a second,
+      // paragraphs and formatting preserved exactly.
+      var x = String(text || "");
+      if (!onPartialNow() || !x) return;
+      if (emittedLen >= x.length - 2) { emitPartial(x, true); return; }
+      var step = Math.max(18, Math.ceil(x.length / 40));
+      for (var i = emittedLen; i < x.length; i += step) {
+        emitPartial(x.slice(0, Math.min(x.length, i + step)), true);
+        await new Promise(function (r) { setTimeout(r, 24); });
+      }
+      emitPartial(x, true);
+    }
+    async function accept(text) {
+      var out = finish(text);
+      cacheStore(out);
+      await typeOut(out);
+      return out;
+    }
+    // ---- Answer cache (this device only) ---------------------------
+    // A repeated standalone study question is answered instantly from
+    // the device cache, spending no provider quota at all. Only
+    // self-contained explanations are cached — never greetings, chat,
+    // practice questions, answers to questions, or follow-ups that
+    // depend on the conversation. A shared/public cache is NOT used:
+    // anyone could poison it with wrong answers for every student.
+    var cacheable = !greeting && !chatty && !identityQ && !askQuestion
+      && !answerLetter && !explainMore && !continueCmd && !nextTopic && !stuck
+      && lastMsg.trim().length >= 14
+      && !/\b(my|mine|i am|i'm|me)\b|ስሜ|እኔ/i.test(lastMsg);
+    var cacheKey = cacheable
+      ? (String(args.subject || "") + "|" + (inAmharic ? "am" : "en") + "|"
+        + lastMsg.toLowerCase().replace(/[^a-z0-9ሀ-፿ ]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, 220)
+      : "";
+    function cacheRead() {
+      try {
+        var all = JSON.parse(localStorage.getItem("reduog-buro-cache-v1") || "{}");
+        var hit = cacheKey && all[cacheKey];
+        if (hit && hit.text && Date.now() - hit.t < 30 * 86400000) return String(hit.text);
+      } catch (e) {}
+      return "";
+    }
+    function cacheStore(out) {
+      if (!cacheKey || !out || out.length < 120 || violates(out)) return;
+      try {
+        var all = JSON.parse(localStorage.getItem("reduog-buro-cache-v1") || "{}");
+        all[cacheKey] = { t: Date.now(), text: String(out).slice(0, 6000) };
+        var keys = Object.keys(all);
+        if (keys.length > 160) {
+          keys.sort(function (a, b) { return all[a].t - all[b].t; });
+          keys.slice(0, keys.length - 160).forEach(function (k) { delete all[k]; });
+        }
+        localStorage.setItem("reduog-buro-cache-v1", JSON.stringify(all));
+      } catch (e) {}
+    }
+    // Show streamed text, but stop a reply early if it is clearly a
+    // refusal, a leaked key, or a repeat of earlier teaching — the
+    // next online route then answers instead.
+    function tokenGate(partial) {
+      var x = String(partial || "");
+      if (/\[key:|\bas an ai\b|i cannot help|i can only help with|trouble connecting|\boffline\b|muse spark|meta created|bereket (created|made|built|developed)|created by bereket/i.test(x)) {
+        throw new Error("bad-partial");
+      }
+      if (askQuestion && /\bhint\b|ፍንጭ|\bclue\b|think about|remember that|keep in mind|the (correct )?answer is|this (points|suggests|means the answer)|look for the option/i.test(x)) {
+        throw new Error("bad-partial");
+      }
+      if (repeatCheck && x.length > 350 && x.length - lastSimCheck > 350) {
+        lastSimCheck = x.length;
+        if (similarityToPrevious(x, prevReplies).score > 0.55) throw new Error("repeat-partial");
+      }
+      // A question reply is buffered, never streamed live: it is
+      // shown only after the no-hint check passes (accept types
+      // it out), so a hint can never flash on screen first.
+      if (!askQuestion) emitPartial(x);
+    }
+    function sseDelta(line) {
+      var t = String(line || "").trim();
+      if (t.indexOf("data:") !== 0) return "";
+      var payload = t.slice(5).trim();
+      if (!payload || payload === "[DONE]") return "";
+      try {
+        var d = JSON.parse(payload);
+        var ch = d.choices && d.choices[0];
+        if (!ch) return "";
+        // Answer text only — never reasoning/thinking deltas.
+        var c = (ch.delta && ch.delta.content)
+          || (ch.message && ch.message.content) || ch.text || "";
+        if (Array.isArray(c)) {
+          return c.map(function (p) { return (p && (p.text || p.content)) || ""; }).join("");
+        }
+        return String(c || "");
+      } catch (e) { return ""; }
+    }
+    async function readSseText(res, onToken, armStall) {
+      if (!res.body || !res.body.getReader) {
+        var raw = await res.text(), acc0 = "";
+        String(raw).split("\n").forEach(function (line) { acc0 += sseDelta(line); });
+        if (onToken && acc0) onToken(acc0);
+        return acc0;
+      }
+      var reader = res.body.getReader(), decoder = new TextDecoder();
+      var buffer = "", acc = "";
+      try {
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          armStall(20000);
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (var i = 0; i < lines.length; i++) {
+            var delta = sseDelta(lines[i]);
+            if (delta) { acc += delta; if (onToken) onToken(acc); }
+          }
+        }
+      } catch (e) {
+        try { await reader.cancel(); } catch (e2) {}
+        throw e;
+      }
+      buffer += decoder.decode();
+      var last = sseDelta(buffer);
+      if (last) { acc += last; if (onToken) onToken(acc); }
+      return acc;
+    }
+    async function readStreamedText(res, onToken, armStall) {
+      if (!res.body || !res.body.getReader) {
+        var t = await res.text();
+        if (onToken && t) onToken(t);
+        return t;
+      }
+      var reader = res.body.getReader(), decoder = new TextDecoder(), acc = "";
+      try {
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          armStall(20000);
+          acc += decoder.decode(chunk.value, { stream: true });
+          if (onToken) onToken(acc);
+        }
+      } catch (e) {
+        try { await reader.cancel(); } catch (e2) {}
+        throw e;
+      }
+      acc += decoder.decode();
+      return acc;
+    }
+
+    // Online routes, fastest first. The first route is hedged: if it
+    // produces no token within 3.5s, the next provider starts in
+    // parallel and whichever types first wins (the loser is aborted).
+    // A repeat or a bad reply is sent back with correction feedback
+    // and a new angle. No artificial pauses anywhere.
+    async function callRoute(route, msgs, temperature, onToken, outerSignal, allowStream) {
+      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      var signal = ctrl ? ctrl.signal : outerSignal;
+      function onOuterAbort() { if (ctrl) ctrl.abort(); }
+      if (outerSignal && ctrl) {
+        if (outerSignal.aborted) ctrl.abort();
+        else outerSignal.addEventListener("abort", onOuterAbort);
+      }
+      // No first byte in 12s, or no chunk for 20s while streaming:
+      // abandon this route so a faster one answers.
+      var stallTimer = null;
+      function armStall(ms) {
+        if (!ctrl) return;
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(function () { ctrl.abort(); }, ms);
+      }
+      armStall(12000);
+      try {
+        var res, text = "";
+        if (route.kind === "get") {
+          var flat = "You are Buro, a warm friendly study friend and tutor. Talk like a real close friend: greet back warmly, encourage, use contractions and simple everyday words, a little light humour now and then, never formal or robotic."
+            + (firstName ? " The student's first name is spelled exactly \"" + firstName + "\"; copy that spelling exactly, never transliterate it, and use it occasionally and naturally." : "")
+            + (inAmharic ? " Answer in simple, natural, spoken Amharic: short sentences, common everyday words, correct spelling, warm and friendly; keep exam terms in English in brackets. "
+              + (studentGender ? "Use correct " + studentGender + " Amharic forms." : "Gender is unknown, so use neutral forms only (ሰላም! እንዴት ነው ጥናቱ? አብረን እንችላለን), never ነህ/ነሽ/እባክህ/እባክሽ.") : "")
+            + (askQuestion ? " The student asked for a practice question: ask ONE multiple-choice question (A, B, C, D) with NO hint, NO clue, NO explanation and no wording leaning toward the correct option — only one short friendly line, the question, the choices each on its own line, then 'Please choose A, B, C, or D.'" : "")
+            + " Answer the last student message deeply, in correct simple words, without repeating earlier replies. Never send one long block: use short paragraphs separated by blank lines, and put each heading, bullet, numbered step and A-D choice on its own line.\n\n"
+            + msgs.filter(function (m) { return m.role !== "system"; })
+              .map(function (m) { return m.role + ": " + m.content.slice(0, 900); }).join("\n\n").slice(-1400);
+          res = await realFetch("https://text.pollinations.ai/" + encodeURIComponent(flat)
+            + "?model=openai-fast&seed=" + Math.floor(Math.random() * 1000000000),
+            { signal: signal });
+          if (res.ok) text = await readStreamedText(res, onToken, armStall);
+          else {
+            var gWait = parseInt(res.headers.get("retry-after") || "", 10) || 0;
+            return { text: "", wait: gWait, status: res.status };
+          }
+          if (/^\s*\{/.test(text)) text = "";
+        } else {
+          res = await realFetch(route.url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              model: route.model,
+              messages: msgs,
+              temperature: temperature,
+              // Pollinations rejects a seed in streaming mode (400,
+              // verified live) — send it only to the other providers.
+              seed: route.bucket === "polli" ? undefined : Math.floor(Math.random() * 1000000000),
+              stream: allowStream !== false
+            }),
+            signal: signal
+          });
+          armStall(20000);
+          if (!res.ok) {
+            // A provider that rejects streaming gets one plain retry.
+            if (allowStream !== false && (res.status === 400 || res.status === 404 || res.status === 422)) {
+              return await callRoute(route, msgs, temperature, onToken, outerSignal, false);
+            }
+            var errData = await res.json().catch(function () { return {}; });
+            var wait = parseInt(res.headers.get("retry-after") || "", 10);
+            if (!wait && errData && errData.error) {
+              wait = parseInt(errData.error.retry_after || errData.retry_after || "", 10) || 0;
+            }
+            if (!wait) {
+              var wm = JSON.stringify(errData).match(/retry (?:after|in) (\d+)\s*s|wait (\d+) seconds/i);
+              wait = wm ? parseInt(wm[1] || wm[2], 10) : 0;
+            }
+            return { text: "", wait: wait, status: res.status };
+          }
+          var ctype = (res.headers.get("content-type") || "").toLowerCase();
+          if (ctype.indexOf("text/event-stream") >= 0) {
+            text = await readSseText(res, onToken, armStall);
+          } else if (ctype.indexOf("application/json") >= 0) {
+            var data = await res.json().catch(function () { return {}; });
+            text = data && data.choices && data.choices[0] && data.choices[0].message
+              ? String(data.choices[0].message.content || "").trim() : "";
+          } else {
+            text = await readStreamedText(res, onToken, armStall);
+            if (/^\s*\{/.test(text)) {
+              try {
+                var parsed = JSON.parse(text);
+                text = parsed && parsed.choices && parsed.choices[0] && parsed.choices[0].message
+                  ? String(parsed.choices[0].message.content || "") : "";
+              } catch (e) { text = ""; }
+            }
+          }
+        }
+        return { text: String(text || "").trim(), wait: 0, status: 200 };
+      } catch (e) {
+        return { text: "", wait: 0, status: 0 };
+      } finally {
+        if (stallTimer) clearTimeout(stallTimer);
+        if (outerSignal && ctrl) outerSignal.removeEventListener("abort", onOuterAbort);
+      }
+    }
+    // ---- Provider rotation for ~500 replies/day per student -------
+    // Independent free no-key routes, each with its own quota bucket.
+    // Verified live 2026-12-17: Pollinations allows 1 reply / 45s per
+    // network (402 FREE_LIMIT); Kilo's free models answer anonymously
+    // (openrouter/free and GLM write good Amharic; kilo-auto and Solar
+    // are weaker in Amharic, so they rank lower there); LLM7 has a
+    // per-network token allowance; gen.pollinations answers only
+    // occasionally without a key. No private key is in this code.
+    // Requests rotate across buckets so no single quota drains first,
+    // a 402/429/401 cools that bucket down (persisted on the device)
+    // and the next bucket answers at once, and nothing is hedged in
+    // parallel — hedging burned two quotas for one reply. Cached
+    // repeats cost no quota. Together (Pollinations ~100/day at its
+    // spacing + Kilo free routes + LLM7 allowance + cache) this is
+    // built to reach about 500 replies a day for one student; the
+    // exact total still depends on each provider's free limits.
+    var ROUTES = {
+      kiloAuto: { id: "kiloAuto", bucket: "kilo", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "kilo-auto/free" },
+      kiloOr:   { id: "kiloOr", bucket: "kiloOr", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "openrouter/free" },
+      kiloGlm:  { id: "kiloGlm", bucket: "kiloGlm", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "z-ai/glm-5.3:free" },
+      kiloSolar:{ id: "kiloSolar", bucket: "kiloSolar", url: "https://api.kilo.ai/api/gateway/chat/completions", model: "upstage/solar-mini-4-5-free" },
+      polli:    { id: "polli", bucket: "polli", url: "https://text.pollinations.ai/openai", model: "openai-fast" },
+      polliGet: { id: "polliGet", bucket: "polli", kind: "get" },
+      llm7:     { id: "llm7", bucket: "llm7", url: "https://api.llm7.io/v1/chat/completions", model: "default" },
+      genNano:  { id: "genNano", bucket: "gen", url: "https://gen.pollinations.ai/v1/chat/completions", model: "openai/gpt-5.4-nano" }
+    };
+    function coolMap() {
+      try { return JSON.parse(localStorage.getItem("reduog-buro-cool-v1") || "{}"); }
+      catch (e) { return {}; }
+    }
+    function setCool(bucket, seconds) {
+      if (!bucket || !(seconds > 0)) return;
+      try {
+        var all = coolMap();
+        all[bucket] = Math.max(all[bucket] || 0, Date.now() + Math.min(seconds, 86400) * 1000);
+        localStorage.setItem("reduog-buro-cool-v1", JSON.stringify(all));
+      } catch (e) {}
+    }
+    function coolLeft(bucket) {
+      return Math.max(0, ((coolMap()[bucket] || 0) - Date.now()) / 1000);
+    }
+    function buildPlan() {
+      // Best-Amharic routes first for Amharic; English rotates the
+      // strong general routes. The starting point rotates per message
+      // so quotas drain evenly instead of one provider taking all.
+      var order = inAmharic
+        ? ["polli", "kiloOr", "kiloGlm", "llm7", "kiloAuto", "genNano", "polliGet"]
+        : ["kiloAuto", "polli", "kiloOr", "kiloGlm", "llm7", "kiloSolar", "genNano", "polliGet", "kiloAuto"];
+      var rot = 0;
+      try {
+        rot = parseInt(localStorage.getItem("reduog-buro-rot-v1") || "0", 10) || 0;
+        localStorage.setItem("reduog-buro-rot-v1", String(rot + 1));
+      } catch (e) {}
+      var head = order.slice(0, 4), tail = order.slice(4);
+      var shift = head.length ? rot % head.length : 0;
+      var rotated = head.slice(shift).concat(head.slice(0, shift), tail);
+      var seen = {}, plan = [];
+      rotated.forEach(function (id) {
+        var r = ROUTES[id];
+        if (!r || coolLeft(r.bucket) > 2) return;
+        // One try per bucket first; a second kiloAuto at the end is a
+        // fresh free-model draw, so it may repeat.
+        if (seen[r.bucket] && id !== "kiloAuto") return;
+        seen[r.bucket] = 1;
+        plan.push(r);
+      });
+      return plan;
+    }
+    function noteResult(route, result) {
+      var st = result.status || 0;
+      if (result.text) {
+        // Respect each provider's spacing so the next message rotates
+        // to another bucket instead of hitting its limit.
+        if (route.bucket === "polli") setCool("polli", 46);
+        else if (route.bucket.indexOf("kilo") === 0) setCool(route.bucket, 3);
+        return;
+      }
+      if (st === 402) setCool(route.bucket, result.wait || 46);
+      else if (st === 429) setCool(route.bucket, result.wait || 90);
+      else if (st === 401 || st === 403) setCool(route.bucket, 6 * 3600);
+      else if (st >= 500) setCool(route.bucket, 30);
+    }
+
+    // Instant cache hit for a repeated standalone question — but
+    // never repeat an answer already given in this conversation.
+    var cached = cacheRead();
+    if (cached && !prevReplies.some(function (p) {
+          return similarityToPrevious(cached, [p]).score > 0.5;
+        }) && !violates(cached)) {
+      return await accept(cached);
+    }
+    var plan = buildPlan();
+    var best = null, bestScore = Infinity;
+    var deadline = Date.now() + 150000;
+    if (!plan.length) {
+      // Every bucket is cooling: wait for the earliest one (spacing
+      // is short) instead of failing the student.
+      var waits = Object.keys(ROUTES).map(function (k) { return coolLeft(ROUTES[k].bucket); })
+        .filter(function (w) { return w > 0; });
+      var soonest = waits.length ? Math.min.apply(null, waits) : 0;
+      if (soonest > 0 && soonest <= 50) {
+        await new Promise(function (r) { setTimeout(r, soonest * 1000 + 300); });
+        plan = buildPlan();
+      }
+    }
+    for (var attempt = 0; attempt < plan.length && Date.now() < deadline;) {
+      emitPartial("", true);
+      lastSimCheck = 0;
+      var consumed = 1;
+      var result = await callRoute(plan[attempt], messages, explainMore ? 0.85 : 0.7, tokenGate, null);
+      noteResult(plan[attempt], result);
+      var text = result.text;
+      var isLast = attempt + consumed >= plan.length;
+      if (text && !violates(text)) {
+        var sim = repeatCheck ? similarityToPrevious(text, prevReplies) : { score: 0, repeated: [] };
+        if (sim.score < bestScore) { bestScore = sim.score; best = text; }
+        if (sim.score <= 0.22) return await accept(text);
+        // It repeats earlier teaching: reject it and retry online
+        // with the repeated sentences named and a new angle.
+        if (!isLast) {
+          messages = messages.concat([{ role: "user", content:
+            "That reply repeated what you already explained"
+            + (sim.repeated.length ? ", including: \"" + sim.repeated.join("\" \"") + "\"" : "")
+            + ". Do not use those sentences, examples or ideas again. Answer my last message again, deeper, "
+            + "from this new angle instead: " + angleFor(attempt + 1)
+            + ". Use fresh, correct, simple words and at least three new details or examples you have not given yet, keeping your warm, friendly friend tone."
+            + (inAmharic ? " Answer in natural Amharic." : "")
+            + ((explainMore || continueCmd || nextTopic)
+              ? " End with exactly: '" + (inAmharic ? AM_NEXT_LINE : NEXT_LINE) + "'" : "")
+          }]);
+          attempt += consumed;
+          continue;
+        }
+      } else if (text && !isLast) {
+        var amIssue = amharicIssue(text);
+        messages = messages.concat([{ role: "user", content: amIssue
+          ? "That Amharic reply had a problem: " + amIssue + ". Rewrite the whole answer to my last message in simple, natural, spoken Amharic — short sentences, common everyday words, correct spelling, warm and friendly. "
+            + (studentGender ? "Use correct " + studentGender + " forms. " : "Do not guess male or female: use neutral forms like ሰላም! እንዴት ነው ጥናቱ? አብረን እንችላለን, never ነህ/ነሽ/እባክህ/እባክሽ. ")
+            + (firstName ? "Spell my name exactly \"" + firstName + "\" if you use it. " : "")
+            + "Keep exam terms in English in brackets. Follow the format rules for this request exactly."
+          : (askQuestion
+            ? "That reply gave a hint or leaned toward the answer with the question. Ask me ONE multiple-choice question again (A, B, C, D) with NO hint, NO clue, NO explanation and no wording pointing to the correct option: only one short friendly line, the question, the four choices each on its own line, then 'Please choose A, B, C, or D.' Keep your warm, friendly friend tone."
+            : "That reply did not answer my request correctly. Answer my last message itself, completely and directly, "
+          + "in correct, simple words: do not substitute a related topic, do not ask me to add detail, "
+          + "do not repeat previous replies, keep your warm, friendly friend tone, and follow the format rules for this request exactly.") }]);
+        attempt += consumed;
+        continue;
+      }
+      attempt += consumed;
+      if (attempt < plan.length) {
+        // No sitting idle: a rate-limit wait belongs to that one
+        // provider, so the next provider starts almost at once.
+        emitPartial("", true);
+        await new Promise(function (r) { setTimeout(r, 250); });
+      }
+    }
+    // The least-repeating online reply, if it is close enough to fresh.
+    if (best && bestScore <= 0.45) { emitPartial("", true); return await accept(best); }
+    // Every online route failed or kept repeating: ask to try again.
+    // Never a canned or local answer, and never the word for it.
+    emitPartial("", true);
+    return inAmharic
+      ? "ይቅርታ ጓደኛዬ፣ አሁን መገናኘት እየከበደኝ ነው። ትንሽ ቆይቶ እንደገና መላክ ቢቻል ወዲያውኑ እመልሳለሁ። 😊"
+      : "Sorry friend, I'm having trouble connecting right now. Please send that again in a moment and I'll answer you right away. 😊";
+  }
+
+
+  // The cloud pull merges into a fresh local copy while an action is
+  // running. Merge that copy back into the action's db before saving
+  // and pushing, so the push can never overwrite newer cloud data
+  // (profile, KYC, blocked state) with the action's older copy.
+  function mergeFreshInto(db) {
+    try { mergeDbInto(db, load()); } catch (e) {}
+    return db;
+  }
+
+  // ---- Buro answers finish in the background ----
+  // Sending a question first saves it as a pending job on the device,
+  // then Buro answers independently of the chat screen: going back to
+  // the lesson, opening another part of the site or switching chats
+  // never stops the answer. When it is ready it is written straight
+  // into the saved chat and pushed to Firebase by the normal student
+  // sync, so it is waiting in the chat whenever the student returns.
+  // If the website itself was closed while Buro was answering, the
+  // saved job is picked up again automatically on the next open, the
+  // answer is generated in the background and delivered to the same
+  // chat — the student never has to ask twice.
+  var buroJobsRunning = {};   // jobId -> Promise, this tab only
+  function buroPendingKey(email) { return "reduog-buro-pending-v1:" + email; }
+  function buroReadPending(email) {
+    var list = lsJSON(buroPendingKey(email), []);
+    return Array.isArray(list) ? list.filter(function (j) {
+      return j && j.id && Array.isArray(j.messages) && j.messages.length;
+    }) : [];
+  }
+  function buroWritePending(email, list) {
+    if (!list.length) { lsRemove(buroPendingKey(email)); return; }
+    lsSet(buroPendingKey(email), JSON.stringify(list.slice(-5)));
+  }
+  function buroSaveJob(email, job) {
+    var list = buroReadPending(email).filter(function (j) { return j.id !== job.id; });
+    list.push(job);
+    buroWritePending(email, list);
+  }
+  function buroClearJob(email, jobId) {
+    buroWritePending(email, buroReadPending(email).filter(function (j) { return j.id !== jobId; }));
+  }
+  function buroMsgEq(a, b) {
+    return !!a && !!b && a.role === b.role &&
+      String(a.content || "") === String(b.content || "");
+  }
+  // Where does this job's question sit inside a saved chat? The chat
+  // may hold more earlier messages than the job (only the last 40 are
+  // sent to Buro), so the job's messages are matched against the
+  // chat's tail first, then by the last two messages. Returns
+  // { chat, idx } — idx is the question's index — or null.
+  function buroFindJobChat(chats, job) {
+    var jm = job.messages, i, k;
+    for (i = 0; i < chats.length; i++) {
+      var msgs = (chats[i] && chats[i].messages) || [];
+      if (msgs.length < jm.length) continue;
+      var off = msgs.length - jm.length, ok = true;
+      for (k = 0; k < jm.length; k++) {
+        if (!buroMsgEq(msgs[off + k], jm[k])) { ok = false; break; }
+      }
+      if (ok) return { chat: chats[i], idx: msgs.length - 1 };
+    }
+    var last = jm[jm.length - 1], prev = jm[jm.length - 2];
+    for (i = 0; i < chats.length; i++) {
+      var list = (chats[i] && chats[i].messages) || [];
+      for (k = list.length - 1; k >= 0; k--) {
+        if (buroMsgEq(list[k], last) &&
+            (!prev || k === 0 || buroMsgEq(list[k - 1], prev))) {
+          return { chat: chats[i], idx: k };
+        }
+      }
+    }
+    return null;
+  }
+  function buroJobDelivered(email, job) {
+    var chats = lsJSON(extrasKeys(email).chats, []);
+    if (!Array.isArray(chats)) return false;
+    var found = buroFindJobChat(chats, job);
+    if (!found) return false;
+    var next = found.chat.messages[found.idx + 1];
+    return !!(next && next.role === "assistant");
+  }
+  // Put the finished answer into the saved chat (right after its
+  // question) and sync it to Firebase, whether or not the chat screen
+  // is open. If the chat screen is open it refreshes from this write.
+  function buroDeliverReply(email, job, reply) {
+    try {
+      var key = extrasKeys(email).chats;
+      var chats = lsJSON(key, []);
+      if (!Array.isArray(chats)) chats = [];
+      var found = buroFindJobChat(chats, job);
+      var nowIso = new Date().toISOString();
+      if (found) {
+        var next = found.chat.messages[found.idx + 1];
+        if (next && next.role === "assistant") return; // already delivered
+        found.chat.messages.splice(found.idx + 1, 0,
+          { role: "assistant", content: reply });
+        found.chat.messages = found.chat.messages.slice(-200);
+        found.chat.updatedAt = nowIso;
+        chats = [found.chat].concat(chats.filter(function (c) { return c !== found.chat; }));
+      } else {
+        // The chat is not on this device (deleted, or the site was
+        // closed before it saved): bring it back with the answer
+        // rather than losing the reply.
+        var firstUser = job.messages.filter(function (m) { return m.role === "user"; })[0];
+        var title = firstUser
+          ? String(firstUser.content || "").replace(/\s+/g, " ").trim() : "";
+        chats.unshift({
+          id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+          title: title.length > 90 ? title.slice(0, 90) + "…" : (title || "New chat"),
+          messages: job.messages.concat([{ role: "assistant", content: reply }]).slice(-200),
+          subject: job.subject || "", unitTitle: job.unitTitle || "",
+          unitFocus: job.unitFocus || "", terms: job.terms || "",
+          createdAt: job.startedAt ? new Date(job.startedAt).toISOString() : nowIso,
+          updatedAt: nowIso
+        });
+      }
+      chats = chats.slice(0, 60);
+      var raw = JSON.stringify(chats);
+      lsSet(key, raw);
+      broadcastExtras(key, raw);
+      scheduleStudentPush(email);
+    } catch (e) {}
+  }
+  function buroRunJob(email, job, buroArgs) {
+    if (buroJobsRunning[job.id]) return buroJobsRunning[job.id];
+    // Claim the job for this tab (heartbeat below) so another tab or
+    // window does not answer the same question twice; if this tab
+    // closes, the claim goes stale and the next open resumes the job.
+    job.claimTab = liveTabId;
+    job.claimAt = Date.now();
+    buroSaveJob(email, job);
+    var heartbeat = setInterval(function () {
+      var list = buroReadPending(email);
+      var cur = list.filter(function (j) { return j.id === job.id; })[0];
+      if (cur && cur.claimTab === liveTabId) {
+        cur.claimAt = Date.now();
+        buroWritePending(email, list);
+      }
+    }, 5000);
+    var run = function () { return aiReply(buroArgs); };
+    window.__buroQueue = (window.__buroQueue || Promise.resolve()).then(run, run);
+    var p = window.__buroQueue.then(function (reply) {
+      reply = String(reply || "").replace(/\s*\[key:[A-D]\]/gi, "");
+      clearInterval(heartbeat);
+      delete buroJobsRunning[job.id];
+      buroDeliverReply(email, job, reply);
+      buroClearJob(email, job.id);
+      try {
+        window.dispatchEvent(new CustomEvent("reduog-buro-job-done",
+          { detail: { email: email, jobId: job.id } }));
+      } catch (e) {}
+      return reply;
+    }, function (err) {
+      clearInterval(heartbeat);
+      delete buroJobsRunning[job.id];
+      job.tries = (job.tries || 0) + 1;
+      if (job.tries >= 3) buroClearJob(email, job.id);
+      else {
+        job.claimTab = "";
+        job.claimAt = 0;
+        buroSaveJob(email, job);
+        setTimeout(function () { buroResumePending(email); }, 30000);
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("reduog-buro-job-done",
+          { detail: { email: email, jobId: job.id } }));
+      } catch (e) {}
+      throw err;
+    });
+    buroJobsRunning[job.id] = p;
+    p.catch(function () {}); // background job: never an unhandled rejection
+    return p;
+  }
+  function buroArgsForJob(email, job) {
+    var a = null;
+    try { a = find(load(), email); } catch (e) {}
+    var firstName = a
+      ? String((a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || "")
+          .trim().split(/\s+/)[0].replace(/[^A-Za-zሀ-፿'-]/g, "")
+      : "";
+    if (/^student$/i.test(firstName)) firstName = "";
+    if (firstName) firstName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
+    return { stream: job.stream, subject: job.subject, unitTitle: job.unitTitle,
+      unitFocus: job.unitFocus, terms: job.terms, messages: job.messages,
+      studentFirstName: firstName,
+      studentGender: (a && a.kyc && a.kyc.gender) || "" };
+  }
+  var buroResumeTimers = {};
+  // Pick up any saved job that has no answer yet — after closing the
+  // website mid-answer, coming back online, or refocusing the tab.
+  function buroResumePending(email) {
+    email = String(email || "").toLowerCase();
+    if (!email || email === ADMIN_EMAIL) return;
+    buroReadPending(email).forEach(function (job) {
+      if (buroJobsRunning[job.id]) return;
+      if (buroJobDelivered(email, job)) { buroClearJob(email, job.id); return; }
+      var claimAge = Date.now() - (job.claimAt || 0);
+      if (job.claimTab && job.claimTab !== liveTabId && claimAge < 15000) {
+        // Another tab/window is answering this right now; check back
+        // in case that tab closes before the answer lands.
+        if (!buroResumeTimers[email]) {
+          buroResumeTimers[email] = setTimeout(function () {
+            buroResumeTimers[email] = null;
+            buroResumePending(email);
+          }, 16000 - claimAge);
+        }
+        return;
+      }
+      buroRunJob(email, job, buroArgsForJob(email, job));
+    });
+  }
+  try {
+    // The chat screen asks this when it opens: is Buro still answering
+    // the last question in this chat (sent before leaving/closing)?
+    window.__buroPendingFor = function (email, lastUserContent) {
+      try {
+        email = String(email || "").toLowerCase();
+        return buroReadPending(email).some(function (job) {
+          var last = job.messages[job.messages.length - 1];
+          return last && last.role === "user" &&
+            String(last.content || "") === String(lastUserContent || "") &&
+            !buroJobDelivered(email, job);
+        });
+      } catch (e) { return false; }
+    };
+    window.__buroResumePending = buroResumePending;
+    window.addEventListener("online", function () {
+      buroResumePending(currentSessionEmail());
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        buroResumePending(currentSessionEmail());
+      }
+    });
+    // Reopen after closing the site mid-answer: resume at once.
+    setTimeout(function () { buroResumePending(currentSessionEmail()); }, 1200);
+  } catch (e) {}
+
+
+  var actions = {
+    signUp: async function (db, args) {
+      var email = String(args.email).trim().toLowerCase();
+      if (email === ADMIN_EMAIL) throw new Error("This email is reserved. Sign in instead.");
+      if (!/^\d{6}$/.test(args.password || "")) throw new Error("Password must be exactly 6 numbers.");
+      if (!validStream(args.stream)) throw new Error("Choose your stream — Natural Science or Social Science.");
+      if (find(db, email)) throw new Error("An account with this email already exists. Sign in instead.");
+      var a = newAccount(email, "local"); db.accounts.push(a);
+      await setPassword(a, args.password);
+      a.passwordUpdatedAt = Date.now();
+      saveRegistration(a, args); applyAutoUnlock(a); log(a, "signed_up", email);
+      var token = startSession(db, a);
+      // Enter immediately. Firebase account creation, cloud merge and
+      // the Firestore push (users/{uid} + reduogRegistry mirror, so the
+      // admin panel can list this account) run in the background; if the
+      // cloud copy is blocked, the refreshed state shows the block.
+      backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, true); });
+      return { token: token, account: accountOut(a) };
+    },
+    saveRegistration: async function (db, args) {
+      var a = requireAccount(db, args.token); saveRegistration(a, args);
+      scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    signIn: async function (db, args) {
+      var email = String(args.email).trim().toLowerCase();
+      if (email === ADMIN_EMAIL) {
+        if ((await sha256(ADMIN_SALT + ":" + args.password)) !== ADMIN_HASH) throw new Error("Wrong password. Try again.");
+        var admin = find(db, email);
+        if (!admin) { admin = newAccount(email, "local", "admin"); db.accounts.push(admin); }
+        admin.role = "admin"; admin.blocked = false; admin.provider = "local";
+        log(admin, "admin_signed_in", email);
+        // Permanent admin cloud (Firebase admin@gmail.com, created on
+        // first sign-in with the same password; if it exists with a
+        // different password the banner says so) and the full registry
+        // pull run in the background — the panel opens at once with
+        // this device's data and refreshes in place when cloud lands.
+        var adminToken = startSession(db, admin);
+        // Backend sync starts NOW, at first sign-in, before the panel
+        // opens — never idle-delayed. The panel itself opens at once
+        // with the cached registry and refreshes in place as the
+        // prefetch lands; failures retry silently in the background.
+        adminCloudAfterLogin(args.password).catch(function () {});
+        return { token: adminToken, account: accountOut(admin) };
+      }
+      var a = find(db, email);
+      var localOk = !!(a && a.hash && (await sha256(a.salt + ":" + args.password)) === a.hash);
+      if (localOk && a.blocked) throw new Error(BLOCKED);
+      if (!localOk) {
+        // New phone/browser, or password changed on another device:
+        // verify with Firebase, restore everything, keep local copy in step.
+        var fbSess = await withTimeout(fbEnsure(email, args.password, false, false), 9000);
+        if (!fbSess) {
+          if (!a || !a.hash) throw new Error("No account with this email. Create an account first.");
+          throw new Error("Wrong password. Try again.");
+        }
+        if (!a) { a = newAccount(email, "firebase"); db.accounts.push(a); }
+        await setPassword(a, args.password);
+        a.passwordUpdatedAt = Date.now();
+        ensureProfile(a); applyAutoUnlock(a);
+        if (a.blocked) throw new Error(BLOCKED);
+        log(a, "signed_in", email);
+        var tokenIn = startSession(db, a);
+        // Enter now (Library, own stream from sign-up/profile). Cloud
+        // restore — including silent stream repair if this device had
+        // none — continues in the background and refreshes in place.
+        backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, false); });
+        return { token: tokenIn, account: accountOut(a) };
+      }
+      // Local sign-in: password already verified on this device, so
+      // enter immediately (Library, own stream from sign-up/profile,
+      // works offline). Firebase merge, silent stream repair and the
+      // queued push run in the background and refresh in place.
+      applyAutoUnlock(a);
+      log(a, "signed_in", email);
+      var tokenLocal = startSession(db, a);
+      backgroundIdle(function () { return studentCloudAfterLogin(email, args.password, true); });
+      return { token: tokenLocal, account: accountOut(a) };
+    },
+    firebaseSignIn: async function (db, args) {
+      var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(args.apiKey), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ idToken: args.idToken })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      var user = data.users && data.users[0];
+      if (!res.ok || !user || !user.email) throw new Error("Sign-in could not be verified. Try again.");
+      var email = user.email.toLowerCase();
+      if (email === ADMIN_EMAIL) throw new Error("Admin must sign in with the admin password.");
+      var a = find(db, email);
+      if (!a) { a = newAccount(email, "firebase"); db.accounts.push(a); }
+      if (a.blocked) throw new Error(BLOCKED);
+      ensureProfile(a);
+      // Sign-up passes the chosen registration (incl. stream) so it is
+      // saved atomically with the account before entering.
+      if (args.registration && validStream(args.registration.stream) && !confirmedStream(a)) {
+        saveRegistration(a, args.registration);
+      }
+      var existingSess = fbReadSession(false);
+      if (!existingSess || existingSess.uid !== user.localId) {
+        fbStoreSession(false, { uid: user.localId, email: email, idToken: args.idToken,
+          refreshToken: existingSess && existingSess.email === email ? existingSess.refreshToken : "",
+          expiresAt: Date.now() + 50 * 60 * 1000 });
+      }
+      // Enter at once with the sign-up/profile stream; the background
+      // sync below silently repairs an old/missing stream from
+      // Firebase and refreshes the Library in place.
+      applyAutoUnlock(a);
+      log(a, "signed_in", email);
+      var tokenFb = startSession(db, a);
+      backgroundIdle(async function () {
+        await withTimeout(ensureStudentSync(load(), email, true), 25000);
+        var afterFb = find(load(), email);
+        if (afterFb && !confirmedStream(afterFb)) {
+          await withTimeout(fetchConfirmedStream(email), 25000);
+        }
+        await withTimeout(studentPush(email), 12000);
+        refreshUi();
+      });
+      return { token: tokenFb, account: accountOut(a) };
+    },
+    signOut: async function (db, args) {
+      var sess = args.token && db.sessions[args.token];
+      if (sess && sess.email === ADMIN_EMAIL) background(function () { return withTimeout(adminPush(), 6000); });
+      else if (sess) background(function () {
+        return presenceHeartbeat(sess.email, false).then(function () {
+          return withTimeout(studentPush(sess.email), 6000);
+        });
+      });
+      killSession(db, args.token);
+      return { ok: true };
+    },
+    changePassword: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      if (a.email === ADMIN_EMAIL) throw new Error("The admin password cannot be changed here.");
+      if (!/^\d{6}$/.test(args.newPassword || "")) throw new Error("New password must be exactly 6 numbers.");
+      var ok = a.hash && (await sha256(a.salt + ":" + args.currentPassword)) === a.hash;
+      if (!ok && args.apiKey && args.firebaseIdToken) {
+        try {
+          var res = await realFetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(args.apiKey), {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ idToken: args.firebaseIdToken })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          ok = !!(data.users && data.users[0] && data.users[0].email.toLowerCase() === a.email);
+        } catch (e) { ok = false; }
+      }
+      if (!ok) throw new Error("Current password is not correct. Your password was not changed.");
+      await setPassword(a, args.newPassword);
+      a.passwordUpdatedAt = Date.now();
+      killSessionsFor(db, a.email, args.token);
+      // Keep the Firebase password in step so the new password works on
+      // every phone/browser (and the old one stops working everywhere).
+      var fbSess = await fbSessionFor(a.email, false);
+      if (!fbSess || (args.firebaseIdToken && fbSess.idToken !== args.firebaseIdToken)) {
+        fbSess = await fbEnsure(a.email, args.currentPassword, false, false) || fbSess;
+      }
+      if (fbSess) await withTimeout(fbUpdatePassword(fbSess, args.newPassword), 9000);
+      else await withTimeout(fbEnsure(a.email, args.newPassword, true, false), 9000);
+      log(a, "password_changed", a.email);
+      scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    getState: async function (db, args) {
+      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
+        stream: "", streamConfirmed: false };
+      try { window.__reduogUnlockAll = false; } catch (e) {}
+      if (!args.token) return empty;
+      var a;
+      try { a = requireAccount(db, args.token); }
+      catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
+      ensureProfile(a);
+      // Reopen/refresh returns instantly with the sign-up/profile
+      // stream (offline included); the fetch wrapper's background sync
+      // silently repairs an old/missing stream and refreshes in place.
+      try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
+      return { blocked: false, unlockAll: effectiveUnlockAll(a), account: accountOut(a), kyc: a.kyc, profile: a.profile,
+        stream: effectiveStream(a), streamConfirmed: true,
+        attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
+    },
+    saveProfile: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      var p = Object.assign({}, args); delete p.token;
+      if (confirmedStream(a)) { p.name = a.kyc.fullName; p.stream = confirmedStream(a); }
+      else p.stream = effectiveStream(a);
+      a.profile = p; a.profileUpdatedAt = Date.now(); log(a, "profile_saved", p.name); scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    saveStudyResume: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      a.studyResume = { subjectId: String(args.subjectId || ""), unitId: String(args.unitId || ""),
+        stepIndex: Math.max(0, Math.floor(Number(args.stepIndex) || 0)),
+        phase: ["definition", "question", "done"].indexOf(args.phase) >= 0 ? args.phase : "definition",
+        selected: args.selected == null ? null : Number(args.selected),
+        selectedByPart: Array.isArray(args.selectedByPart) ? args.selectedByPart.slice(0, 40) : [],
+        answers: Array.isArray(args.answers) ? args.answers.slice(0, 40) : [],
+        updatedAt: Date.now() };
+      scheduleStudentPush(a.email);
+      return { ok: true, studyResume: a.studyResume };
+    },
+    recordAttempt: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      var lastAtt = (a.attempts || [])[0];
+      if (lastAtt && lastAtt.questionId === args.questionId && lastAtt.correct === !!args.correct && Date.now() - new Date(lastAtt.createdAt).getTime() < 2000) return { ok: true, deduped: true };
+      a.attempts.unshift({ questionId: args.questionId, subject: args.subject, topic: args.topic, correct: !!args.correct, createdAt: now() });
+      log(a, "attempt", args.detail || args.topic, args.subject, !!args.correct);
+      scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    logActivity: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      log(a, args.type, args.detail, args.subject, null, args.durationSecs);
+      scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    setSession: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      var s = a.sessions.find(function (x) { return x.date === args.date && x.subject === args.subject; });
+      if (s) s.status = args.status; else a.sessions.push({ date: args.date, subject: args.subject, status: args.status });
+      a.syncUpdatedAt = Date.now(); scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    setUnit: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      var u = a.units.find(function (x) { return x.unitId === args.unitId; });
+      if (u) u.status = args.status; else a.units.push({ unitId: args.unitId, status: args.status });
+      log(a, "unit_" + args.status, args.unitId);
+      scheduleStudentPush(a.email);
+      return { ok: true };
+    },
+    adminListUsers: async function (db, args) {
+      requireAdmin(db, args.token);
+      updateAdminCloudBanner();
+      var users = db.accounts.map(userOut).sort(function (x, y) {
+        return String(y.createdAt || "").localeCompare(String(x.createdAt || ""));
+      });
+      var students = db.accounts.filter(function (a) { return a.role !== "admin"; });
+      var announcements = announcementsOf(db).map(function (ann) {
+        var eligible = students.filter(function (a) {
+          var probe = Object.assign({}, ann, { blocked: false });
+          return annEligibleFor(Object.assign({}, a, { blocked: false }), probe);
+        });
+        var seenStudents = students
+          .filter(function (a) { return a.announcementSeen && a.announcementSeen[ann.id]; })
+          .map(function (a) {
+            return { name: (a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || a.email,
+              email: a.email, seenAt: a.announcementSeen[ann.id] };
+          })
+          .sort(function (x, y) { return (y.seenAt || 0) - (x.seenAt || 0); });
+        var autoExpired = ann.status === "active" && annExpiredByDate(ann);
+        return Object.assign({}, annStudentMeta(ann), {
+          status: autoExpired ? "expired" : (ann.status || "active"),
+          expiredAt: ann.expiredAt || (autoExpired ? ann.expiresAt : 0),
+          autoExpired: autoExpired,
+          targetEmail: ann.targetEmail || "", targetName: ann.targetName || "",
+          linkUrl: annLinkUrl(ann.linkUrl),
+          linkLabel: annLinkUrl(ann.linkUrl) ? annLinkLabel(ann.linkUrl, ann.linkLabel) : "",
+          publishPending: !!ann.publishPending,
+          thumbDataUrl: ann.thumbDataUrl || "",
+          seenCount: seenStudents.length, eligibleCount: eligible.length,
+          lastSeenAt: seenStudents.length ? seenStudents[0].seenAt : 0,
+          seenStudents: seenStudents
+        });
+      }).sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0); });
+      return { users: users, announcements: announcements, cloud: clone(cloudStatus) };
+    },
+    adminSendAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var title = String(args.title || "").trim().slice(0, 120);
+      var text = String(args.text || "").trim().slice(0, 1000);
+      var dataBase64 = String(args.dataBase64 || "");
+      var previewBase64 = String(args.previewBase64 || "");
+      var mimeType = String(args.mimeType || "");
+      var linkUrlRaw = String(args.linkUrl || "").trim();
+      var linkUrl = annLinkUrl(linkUrlRaw);
+      if (linkUrlRaw && !linkUrl) {
+        throw new Error("That link does not look right. Paste a full link like https://t.me/yourchannel, or remove it.");
+      }
+      var linkLabel = linkUrl ? annLinkLabel(linkUrl, args.linkLabel) : "";
+      if (!title && !text && !dataBase64 && !linkUrl) {
+        throw new Error("Write a title or message, choose an image or PDF, or add a link first.");
+      }
+      if (dataBase64 && !/^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(mimeType)) {
+        throw new Error("Choose an image (PNG, JPG, WebP or GIF) or a PDF file.");
+      }
+      // Attachment caps keep every Firestore document safely under
+      // its 1MiB limit (bytes are stored in 400k-character chunks).
+      var sizeBytes = Math.floor(dataBase64.length * 0.75);
+      if (mimeType === "application/pdf" && sizeBytes > 5 * 1024 * 1024) {
+        throw new Error("That PDF is too big. Please send a PDF under 5 MB.");
+      }
+      if (mimeType.indexOf("image/") === 0 && sizeBytes > 900 * 1024) {
+        throw new Error("That image is still too big after compression. Please choose a smaller image.");
+      }
+      var target = annTarget(args.target);
+      var targetStudent = null;
+      if (target === "single") {
+        var wanted = String(args.targetEmail || "").trim().toLowerCase();
+        targetStudent = db.accounts.find(function (a) {
+          return a.role !== "admin" && String(a.email || "").toLowerCase() === wanted;
+        }) || null;
+        if (!targetStudent) {
+          throw new Error("Choose the one student this notification is for first.");
+        }
+        if (!targetStudent.uid) {
+          throw new Error("That student has not opened the app online yet, so a private notification cannot be locked to their account. Ask them to open the app once while online, then send again — nothing was delivered.");
+        }
+      }
+      // Expiry date for every AD: an exact chosen date, or a length
+      // (2 days unless the admin picked another). View-once always.
+      var expireAtChosen = Number(args.expiresAt || 0);
+      var expireDurationMs = 0;
+      if (expireAtChosen) {
+        if (!(expireAtChosen > Date.now() + 5 * 60 * 1000) ||
+            expireAtChosen > Date.now() + 90 * 24 * 3600 * 1000) {
+          throw new Error("Pick an expiry date in the future, within the next 90 days.");
+        }
+      } else {
+        var expireDays = Number(args.expireDays || 2);
+        if (!(expireDays > 0)) expireDays = 2;
+        expireDurationMs = Math.min(Math.max(expireDays, 1 / 24), 30) * 24 * 3600 * 1000;
+      }
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) {
+        throw new Error("Admin cloud is not connected, so the announcement was not sent. " +
+          "Check the connection and send again — nothing was delivered.");
+      }
+      var ann = {
+        id: String(Date.now()) + String(Math.floor(Math.random() * 900 + 100)),
+        title: title, text: text, kind: annKind(args.kind), target: target,
+        targetEmail: targetStudent ? targetStudent.email : "",
+        targetName: targetStudent
+          ? ((targetStudent.kyc && targetStudent.kyc.fullName) ||
+             (targetStudent.profile && targetStudent.profile.name) ||
+             targetStudent.email) : "",
+        targetKey: targetStudent ? annTargetKey(targetStudent.email) : "",
+        targetUid: targetStudent ? targetStudent.uid : "", enc: "",
+        expireDurationMs: expireDurationMs, expireAtChosen: expireAtChosen,
+        expiresAt: 0, viewOnce: true,
+        status: "queued", createdAt: Date.now(), publishedAt: 0, expiredAt: 0,
+        updatedAt: Date.now(), fileName: String(args.fileName || "").slice(0, 160),
+        mimeType: dataBase64 ? mimeType : "", sizeBytes: dataBase64 ? sizeBytes : 0,
+        chunkCount: dataBase64 ? annChunks(dataBase64).length : 0,
+        previewMimeType: previewBase64 ? "image/jpeg" : "",
+        previewChunkCount: previewBase64 ? annChunks(previewBase64).length : 0,
+        thumbDataUrl: String(args.thumbDataUrl || "").slice(0, 60000),
+        linkUrl: linkUrl, linkLabel: linkLabel,
+        chunksWritten: false, publishPending: false
+      };
+      if (targetStudent) {
+        // Lock the words (and below, the file) to that one account.
+        ann.enc = await annEncrypt(targetStudent.uid, targetStudent.email,
+          JSON.stringify({ title: title, text: text,
+            fileName: ann.fileName, linkUrl: linkUrl, linkLabel: linkLabel }));
+        if (dataBase64) {
+          dataBase64 = await annEncrypt(targetStudent.uid,
+            targetStudent.email, dataBase64);
+        }
+        if (previewBase64) {
+          previewBase64 = await annEncrypt(targetStudent.uid,
+            targetStudent.email, previewBase64);
+        }
+        ann.chunkCount = dataBase64 ? annChunks(dataBase64).length : 0;
+        ann.previewChunkCount = previewBase64
+          ? annChunks(previewBase64).length : 0;
+      }
+      announcementsOf(db).unshift(ann);
+      // Attachment bytes first, then the student-readable metadata:
+      // a student can never fetch a half-uploaded announcement.
+      var chunksOk = true;
+      if (dataBase64) {
+        chunksOk = await writeAnnChunks(sess, ann, dataBase64, "", mimeType, ann.fileName);
+      }
+      if (chunksOk && previewBase64) {
+        chunksOk = await writeAnnChunks(sess, ann, previewBase64, "-p", "image/jpeg", ann.fileName);
+      }
+      if (!chunksOk) {
+        db.announcements = announcementsOf(db).filter(function (a) { return a.id !== ann.id; });
+        throw new Error("The file could not be uploaded, so the announcement was not sent. " +
+          "Check the connection and send again.");
+      }
+      ann.chunksWritten = true;
+      ann.status = "active";
+      annPublishStamp(ann);
+      var published = await publishAnnouncements(db, sess);
+      if (!published) {
+        ann.status = "queued";
+        ann.publishedAt = 0;
+        ann.expiresAt = 0;
+        ann.publishPending = true;
+        scheduleAdminPush();
+        return { ok: true, queued: true, id: ann.id,
+          message: "Announcement saved. It will be delivered automatically as soon as the cloud connection is back." };
+      }
+      scheduleAdminPush();
+      return { ok: true, queued: false, id: ann.id, expiresAt: ann.expiresAt,
+        targetEmail: ann.targetEmail, targetName: ann.targetName };
+    },
+    adminExpireAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      if (ann.status === "expired") return { ok: true, alreadyExpired: true };
+      ann.status = "expired";
+      ann.expiredAt = Date.now();
+      ann.updatedAt = Date.now();
+      // Removing it from the student-readable active list cancels
+      // delivery for every student who has not seen it yet, including
+      // students who are offline right now. Seen stays seen.
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      var published = sess ? await publishAnnouncements(db, sess) : false;
+      ann.publishPending = !published;
+      scheduleAdminPush();
+      return { ok: true, published: published };
+    },
+    adminRetryAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) throw new Error("Admin cloud is not connected yet. Try again when you are online.");
+      if (ann.status === "queued" && ann.chunksWritten) {
+        ann.status = "active";
+        if (!ann.publishedAt) annPublishStamp(ann);
+        ann.updatedAt = Date.now();
+      }
+      var published = await publishAnnouncements(db, sess);
+      if (!published) throw new Error("Could not publish yet. Check the connection and try again.");
+      ann.publishPending = false;
+      scheduleAdminPush();
+      return { ok: true };
+    },
+    adminPreviewAnnouncement: async function (db, args) {
+      requireAdmin(db, args.token);
+      var ann = announcementsOf(db).find(function (a) { return a.id === String(args.id); });
+      if (!ann) throw new Error("Announcement not found.");
+      if (!ann.chunkCount) return { announcement: annStudentMeta(ann), url: "" };
+      var sess = await fbSessionFor(ADMIN_EMAIL, true);
+      if (!sess) throw new Error("Admin cloud is not connected, so the file cannot be previewed yet.");
+      var data = await readAnnChunks(sess, ann, "", ann.chunkCount);
+      if (data == null) throw new Error("The announcement file could not be loaded.");
+      if (ann.enc && ann.targetUid) {
+        data = await annDecrypt(ann.targetUid, ann.targetEmail, data);
+      }
+      return { announcement: annStudentMeta(ann),
+        url: "data:" + (ann.mimeType || "application/octet-stream") + ";base64," + data };
+    },
+    adminSetBlocked: async function (db, args) {
+      requireAdmin(db, args.token);
+      var a = find(db, args.email);
+      if (!a) throw new Error("Account not found.");
+      a.blocked = !!args.blocked;
+      a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
+      recordOverride(db, a.email, { blocked: a.blocked, blockedAt: Date.now() });
+      if (a.blocked) killSessionsFor(db, a.email);
+      scheduleAdminPush();
+      queueOverridePublish(a.email);
+      return { ok: true, blocked: a.blocked };
+    },
+    adminSetUnlockAll: async function (db, args) {
+      // Unlock-all only removes unit locks inside this student's own
+      // stream. Subject/library/exam lists are always stream-filtered
+      // in the UI (_c), so the other stream is never added.
+      requireAdmin(db, args.token);
+      var a = find(db, args.email);
+      if (!a) throw new Error("Account not found.");
+      a.unlockAll = isAutoUnlockEmail(a.email) ? true : !!args.unlockAll;
+      // Strictly newer than every lock stamp already known — even if
+      // this device's clock is behind a previous tap's stamp. The
+      // latest tap is therefore always the one state everywhere:
+      // either locked or unlocked, never rejected as stale, never
+      // flipped back by an older copy.
+      var prevOv = adminOverrides(db)[a.email] || {};
+      a.unlockAllAt = isAutoUnlockEmail(a.email)
+        ? Math.max(a.unlockAllAt || 0, prevOv.unlockAllAt || 0, AUTO_UNLOCK_AT)
+        : Math.max(Date.now(), (a.unlockAllAt || 0) + 1,
+            (prevOv.unlockAllAt || 0) + 1);
+      a.syncUpdatedAt = isAutoUnlockEmail(a.email) ? Date.now()
+        : Math.max(Date.now(), a.unlockAllAt);
+      recordOverride(db, a.email, { unlockAll: a.unlockAll, unlockAllAt: a.unlockAllAt });
+      log(a, isAutoUnlockEmail(a.email) ? "unlock_all_auto_permanent"
+        : a.unlockAll ? "unlock_all_by_admin" : "lock_all_by_admin", a.email);
+      scheduleAdminPush();
+      // Land this exact lock/unlock on the student's phone now, not
+      // after the whole admin-state push. setTimeout runs after the
+      // fetch wrapper has saved this action, so the published
+      // override is the new state, exactly as tapped.
+      var ovEmail = a.email;
+      setTimeout(function () { publishOverrideNow(ovEmail).catch(function () {}); }, 0);
+      return { ok: true, unlockAll: effectiveUnlockAll(a),
+        autoUnlock: isAutoUnlockEmail(a.email), stream: confirmedStream(a) };
+    },
+    adminResetPassword: async function (db, args) {
+      requireAdmin(db, args.token);
+      var a = find(db, args.email);
+      if (!a) throw new Error("Account not found.");
+      await setPassword(a, "123456");
+      a.passwordUpdatedAt = Date.now();
+      recordOverride(db, a.email, { resetAt: Date.now() });
+      killSessionsFor(db, a.email);
+      log(a, "password_reset_by_admin", a.email);
+      scheduleAdminPush();
+      queueOverridePublish(a.email);
+      return { ok: true };
+    },
+    adminUpdateUser: async function (db, args) {
+      requireAdmin(db, args.token);
+      if (!validStream(args.stream)) throw new Error("Choose Natural Science or Social Science for this student.");
+      var a = find(db, args.email);
+      if (!a) throw new Error("Account not found.");
+      a.kyc = Object.assign({}, a.kyc || { gender: "", verified: true }, {
+        fullName: args.fullName, phone: args.phone, school: args.school,
+        region: args.region, stream: args.stream, examYear: args.examYear, verified: true
+      });
+      ensureProfile(a);
+      if (a.profile) { a.profile.name = args.fullName; a.profile.stream = args.stream; a.profile.examYear = args.examYear; }
+      a.profileUpdatedAt = Date.now(); a.syncUpdatedAt = Date.now();
+      recordOverride(db, a.email, { kyc: clone(a.kyc) });
+      scheduleAdminPush();
+      queueOverridePublish(a.email);
+      return { ok: true };
+    },
+    adminDeleteUser: async function (db, args) {
+      requireAdmin(db, args.token);
+      recordOverride(db, String(args.email).toLowerCase(), { deleted: true, deletedAt: Date.now() });
+      db.accounts = db.accounts.filter(function (x) { return x.email !== String(args.email).toLowerCase(); });
+      scheduleAdminPush();
+      killSessionsFor(db, String(args.email).toLowerCase());
+      queueOverridePublish(String(args.email).toLowerCase());
+      return { ok: true };
+    },
+    listLibraryFiles: async function (db, args) {
+      requireAccount(db, args.token);
+      return { files: db.files.map(function (f) {
+        return { id: f.id, subjectId: f.subjectId, unitId: f.unitId, title: f.title, fileName: f.fileName,
+          mimeType: f.mimeType, sizeBytes: f.sizeBytes, url: f.url, createdAt: f.createdAt };
+      }) };
+    },
+    adminAddLibraryFile: async function (db, args) {
+      requireAdmin(db, args.token);
+      var id = db.nextFileId++;
+      db.files.unshift({ id: id, subjectId: args.subjectId, unitId: args.unitId || "", title: args.title,
+        fileName: args.fileName, mimeType: args.mimeType,
+        sizeBytes: Math.floor((args.dataBase64 || "").length * 0.75),
+        url: "data:" + args.mimeType + ";base64," + args.dataBase64, createdAt: now() });
+      if (db.fileDeleted) delete db.fileDeleted[id];
+      scheduleAdminPush();
+      return { ok: true, id: id };
+    },
+    adminDeleteLibraryFile: async function (db, args) {
+      requireAdmin(db, args.token);
+      if (!db.fileDeleted) db.fileDeleted = {};
+      db.fileDeleted[args.id] = Date.now();
+      db.files = db.files.filter(function (f) { return f.id !== args.id; });
+      scheduleAdminPush();
+      return { ok: true };
+    },
+    adminOverview: async function (db, args) {
+      requireAdmin(db, args.token);
+      var students = db.accounts.filter(function (a) { return a.role !== "admin"; });
+      var week = Date.now() - TTL;
+      var recent = [];
+      db.accounts.forEach(function (a) { a.activity.forEach(function (x) { recent.push({ email: a.email, type: x.type, detail: x.detail, subject: x.subject, createdAt: x.createdAt }); }); });
+      recent.sort(function (x, y) { return y.createdAt.localeCompare(x.createdAt); });
+      var attempts = students.flatMap(function (a) { return a.attempts; });
+      return {
+        totalAccounts: db.accounts.length, students: students.length,
+        blocked: students.filter(function (a) { return a.blocked; }).length,
+        natural: students.filter(function (a) { return a.kyc && a.kyc.stream === "natural"; }).length,
+        social: students.filter(function (a) { return a.kyc && a.kyc.stream === "social"; }).length,
+        male: students.filter(function (a) { return a.kyc && a.kyc.gender === "male"; }).length,
+        female: students.filter(function (a) { return a.kyc && a.kyc.gender === "female"; }).length,
+        newLast7Days: students.filter(function (a) { return Date.parse(a.createdAt) > week; }).length,
+        activeLast7Days: students.filter(function (a) { return a.activity.some(function (x) { return Date.parse(x.createdAt) > week; }); }).length,
+        totalAttempts: attempts.length,
+        correctAttempts: attempts.filter(function (x) { return x.correct; }).length,
+        unitsDone: students.flatMap(function (a) { return a.units; }).filter(function (u) { return u.status === "done"; }).length,
+        unitsInProgress: students.flatMap(function (a) { return a.units; }).filter(function (u) { return u.status === "in_progress"; }).length,
+        totalActivity: db.accounts.reduce(function (n, a) { return n + a.activity.length; }, 0),
+        libraryFiles: db.files.length,
+        onlineNow: students.filter(function (a) {
+          return (a.onlineUntil || 0) > Date.now() ||
+            (a.lastSeenAt && Date.now() - a.lastSeenAt < 90000) ||
+            a.activity.some(function (x) { return Date.now() - Date.parse(x.createdAt) < 90000; });
+        }).length,
+        activeAnnouncements: announcementsOf(db).filter(function (a) {
+          return a.status === "active" && !annExpiredByDate(a);
+        }).length,
+        cloud: clone(cloudStatus),
+        apkForceUpdate: normalizeApkForce(db.apkForceUpdate),
+        build: String(window.__reduogBuild || ""),
+        recentActivity: recent.slice(0, 30)
+      };
+    },
+    adminSetApkForceUpdate: async function (db, args) {
+      requireAdmin(db, args.token);
+      var prev = normalizeApkForce(db.apkForceUpdate);
+      db.apkForceUpdate = { enabled: !!args.enabled,
+        requiredBuild: String(window.__reduogBuild || (prev && prev.requiredBuild) || ""),
+        updatedAt: Math.max(Date.now(), ((prev && prev.updatedAt) || 0) + 1) };
+      lsSet("reduog-apk-force-v1", JSON.stringify(db.apkForceUpdate));
+      // Publish the lock state DIRECTLY to the student-readable doc
+      // first and await it: the full admin push pulls the whole
+      // registry before publishing, so a slow/failed pull used to
+      // leave the switch saved only on this device while the panel
+      // already said ON — APKs never locked. The result is honest:
+      // published=false means the cloud was not reached yet and the
+      // background push below keeps retrying.
+      var published = false;
+      try {
+        var sess = await fbSessionFor(ADMIN_EMAIL, true);
+        if (sess) published = await publishAnnouncements(db, sess);
+      } catch (e) {}
+      scheduleAdminPush();
+      if (!published) {
+        background(function () { return adminPush().catch(function () {}); });
+      }
+      return { ok: true, published: published,
+        apkForceUpdate: clone(db.apkForceUpdate) };
+    },
+    aiTutor: async function (db, args) {
+      var a = requireAccount(db, args.token);
+      // Buro knows the student by their first name (from sign-up /
+      // profile) so she can greet and encourage them like a friend.
+      var buroFirstName = String((a.kyc && a.kyc.fullName) || (a.profile && a.profile.name) || "")
+        .trim().split(/\s+/)[0].replace(/[^A-Za-zሀ-፿'-]/g, "");
+      if (/^student$/i.test(buroFirstName)) buroFirstName = "";
+      if (buroFirstName) buroFirstName = buroFirstName.charAt(0).toUpperCase() + buroFirstName.slice(1);
+      var buroArgs = Object.assign({}, args, { studentFirstName: buroFirstName, studentGender: (a.kyc && a.kyc.gender) || "" });
+      // Save the question as a background job BEFORE Buro starts, then
+      // answer through it: leaving the chat (or closing the website)
+      // no longer stops the answer — it is delivered into the saved
+      // chat and synced when ready, and resumed on the next open if
+      // the site was closed. Requests still queue one at a time, in
+      // order, and aiReply retries online routes itself.
+      var job = { id: "j" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        startedAt: Date.now(), tries: 0, stream: args.stream, subject: args.subject,
+        unitTitle: args.unitTitle, unitFocus: args.unitFocus, terms: args.terms,
+        messages: (args.messages || []).slice(-40) };
+      var reply = await buroRunJob(String(a.email || "").toLowerCase(), job, buroArgs);
+      log(a, "ai_tutor_asked", args.unitTitle, args.subject);
+      scheduleStudentPush(a.email);
+      return { reply: reply };
+    }
+  };
+
+  // Exact on-device state, synchronously, so core renders the real
+  // sign-in / library / admin screen on the first paint of every
+  // window, tab, refresh and reopen — and immediately after sign-in —
+  // with no pending/loading screen in between. The normal getState
+  // query still refetches right behind it (initialDataUpdatedAt: 0 in
+  // core) and cloud sync refreshes the screen in place when it lands.
+  try {
+    window.__reduogInitialState = function (token) {
+      var empty = { blocked: false, unlockAll: false, account: null, kyc: null, profile: null, attempts: [], sessions: [], units: [], activity: [],
+        stream: "", streamConfirmed: false };
+      try { window.__reduogUnlockAll = false; } catch (e) {}
+      if (!token) return empty;
+      var a;
+      try { a = requireAccount(load(), token); }
+      catch (e) { return e.message === BLOCKED ? Object.assign({}, empty, { blocked: true }) : empty; }
+      ensureProfile(a);
+      try { window.__reduogUnlockAll = effectiveUnlockAll(a); } catch (e) {}
+      // First paint is already the Library with the student's own
+      // subjects; background sync repairs an old/missing stream.
+      return { blocked: false, unlockAll: effectiveUnlockAll(a), account: accountOut(a), kyc: a.kyc, profile: a.profile,
+        stream: effectiveStream(a), streamConfirmed: true,
+        attempts: a.attempts.slice(0, 2000), sessions: a.sessions, units: a.units, activity: a.activity.slice(0, 200), studyResume: a.studyResume || null };
+    };
+  } catch (e) {}
+
+  window.fetch = async function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    if (/\/actions(\?|$)/.test(url) && init && init.method === "POST") {
+      var body = {};
+      try { body = JSON.parse(init.body || "{}"); } catch (e) {}
+      // Refresh / first load: answer from the exact on-device copy at
+      // once (cached session enters immediately, no loading page) and
+      // merge cloud + local in the background; when the merge lands the
+      // screen refreshes in place. Sync calls are throttled inside.
+      if (body.action === "getState" || body.action === "listLibraryFiles" ||
+          body.action === "adminListUsers" || body.action === "adminOverview") {
+        var preDb = load();
+        var preSess = body.args && body.args.token && preDb.sessions[body.args.token];
+        if (preSess) {
+          var syncEmail = preSess.email;
+          if (syncEmail === ADMIN_EMAIL) {
+            // Admin: backend sync at once (throttled inside), never
+            // idle-delayed — the panel opens with cached data and
+            // refreshes in place when the prefetch lands.
+            background(function () { return ensureAdminSync(load(), false); });
+          } else {
+            // A Buro answer interrupted by closing the site resumes
+            // in the background as soon as the student is back.
+            buroResumePending(syncEmail);
+            backgroundIdle(function () {
+            // Launch/reopen: silent background pull + push of any
+            // queued offline work. No sync UI, ever. The live
+            // unlock/lock check runs too, unthrottled by full sync.
+            checkStudentLive(syncEmail, true).catch(function () {});
+            return syncStudentNow(syncEmail, false);
+            });
+          }
+        }
+      }
+      var db = load();
+      var snapshotRaw = lsGet(DB_KEY);
+      try {
+        var fn = actions[body.action];
+        if (!fn) throw new Error("Unknown action: " + body.action);
+        var data = await fn(db, body.args || {});
+        if (body.action === "signOut") save(db); else saveMerged(db, snapshotRaw);
+        return new Response(JSON.stringify({ data: data }), { status: 200, headers: { "content-type": "application/json" } });
+      } catch (e) {
+        saveMerged(db, snapshotRaw);
+        // 400 (not 200) so the app shows the real message — wrong
+        // password, blocked account, duplicate email — instead of a
+        // generic "could not confirm the result" error.
+        return new Response(JSON.stringify({ error: e.message || "Something went wrong." }), { status: 400, headers: { "content-type": "application/json" } });
+      }
+    }
+    return realFetch(input, init);
+  };
+})();
