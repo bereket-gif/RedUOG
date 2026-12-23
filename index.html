@@ -2,45 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<!-- Version 1.1.2 (scheme: 1.1.1 ... 1.1.10, then 1.2.0).
-     The FIRST meta is a legacy ordering token only: APKs/tabs on the
-     old date scheme (live 2026-12-23.37) read the first reduog-build
-     meta and compare numerically, so 2026-12-23.40 is what tells them
-     1.1.2 is newer and lets them update/unlock. It is never displayed;
-     the second meta is the real version. Next releases: 1.1.3 =
-     2026-12-23.41 ... 1.1.10 = .48, 1.2.0 = .49 (+1 each release).
-     1.1.2 changes ONLY this file: every hashed chunk name is the same
-     as 1.1.1, so a phone that already opened 1.1.1 re-downloads no
-     chunk at all, and a phone still on .37 reuses its cached
-     core/css/study/mock/pdf — only head/backend are new to it. -->
-<meta name="reduog-build" content="2026-12-23.40" />
-<meta name="reduog-build" content="1.1.2" />
+<meta name="reduog-build" content="2026-12-23.41" />
 <style>html{background:#f7f8f5}</style>
-<script>/* Decide before first paint: a signed-in student, the admin, the
-   APK and password-reset links go straight to the library skeleton
-   home below while the app parts load quietly behind it; everyone
-   else gets the tiny sign-in shell below with NO
-   heavy download at all — that is what makes first open work on 2G.
-   The shell is plain HTML in this file, so sign-in paints with the
-   first bytes and is usable while nothing else has downloaded. */
+<script>/* Slow-connection line, armed from the very first bytes: if the
+   app has not rendered within 3 seconds of opening, show one small
+   loading line with Retry so a blank page never looks broken. Fast
+   loads never see it; the split loader removes the whole splash
+   (line included) the moment core renders. */
 (function () {
   try {
-    var q = window.location.search || "";
-    var authParam = /[?&]auth=(signin|forgot)(&|=|$)/.test(q);
-    var reset = /[?&](mode=resetPassword|oobCode=|reset=)/.test(q);
-    var apk = !!((window.ReduogApp &&
-        typeof window.ReduogApp.checkForUpdates === "function") ||
-      location.hostname === "reduog.local" ||
-      !/^https?:$/.test(location.protocol));
-    var signedIn = false;
-    try {
-      signedIn = !!(localStorage.getItem("study-app-token") ||
-        localStorage.getItem("reduog-admin-firebase-session"));
-    } catch (e) {}
-    if (apk || reset || (signedIn && !authParam)) {
-      document.documentElement.className += " reduog-booting";
-    }
-    window.__reduogShellAt = Date.now();
+    if (/[?&](mode=resetPassword|reset)(&|=|$)/.test(window.location.search)) return;
+    var started = Date.now();
+    var timer = setInterval(function () {
+      try {
+        var el = document.getElementById("reduog-splash");
+        if (!el) {
+          /* Body not parsed yet on a very slow connection: keep
+             waiting until the splash exists. Once the body exists
+             without a splash, core already rendered — stop. */
+          if (document.body && Date.now() - started > 3000) clearInterval(timer);
+          return;
+        }
+        if (!document.body.contains(el) || el.firstChild) { clearInterval(timer); return; }
+        if (Date.now() - started < 3000) return;
+        clearInterval(timer);
+        var box = document.createElement("div");
+        box.setAttribute("role", "status");
+        box.setAttribute("aria-live", "polite");
+        box.style.cssText = "min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:Nunito,system-ui,sans-serif;color:#1C2B23";
+        box.innerHTML =
+          '<style>@keyframes reduog-spin{to{transform:rotate(360deg)}}' +
+          '@media (prefers-reduced-motion:reduce){.reduog-spin{animation:none!important}}</style>' +
+          '<div class="reduog-spin" aria-hidden="true" style="width:34px;height:34px;border-radius:50%;border:4px solid #D8E4DA;border-top-color:#0E5A41;animation:reduog-spin .9s linear infinite"></div>' +
+          '<p style="margin:0;font-size:16px;font-weight:800">Loading\u2026 slow connection, please wait</p>' +
+          '<p style="margin:0;font-size:14px;font-weight:600;opacity:.7">Remedial UOG 2019 is still opening. Keep this page open.</p>' +
+          '<button type="button" id="reduog-slow-retry" style="min-height:48px;padding:12px 30px;border:0;border-radius:999px;background:#0E5A41;color:#fff;font:800 15px Nunito,system-ui,sans-serif;cursor:pointer">Retry</button>';
+        el.appendChild(box);
+        var btn = box.querySelector("#reduog-slow-retry");
+        if (btn) btn.addEventListener("click", function () { window.location.reload(); });
+      } catch (e) { clearInterval(timer); }
+    }, 250);
   } catch (e) {}
 })();
 </script>
@@ -132,8 +133,14 @@
   } catch (e) {}
 })();
 </script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preconnect" href="https://firestore.googleapis.com" />
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" />
+<link rel="preload" as="script" href="assets/core.564e7eca.js" />
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap" /></noscript>
+<script src="assets/head.ecdc1bcd.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content" />
 <meta name="color-scheme" content="light" />
 <meta name="theme-color" content="#083F2D" />
@@ -141,1254 +148,153 @@
 <meta name="description" content="Remedial UOG 2019 — University of Gondar remedial study: library, schedule, lessons, exams and Buro AI tutor." />
 <link rel="icon" href="data:," />
 <title>Remedial UOG 2019</title>
-<style>
-/* Sign-in shell + opening view. Inline on purpose: zero extra
-   download before sign-in is usable, even on 2G. */
-*{box-sizing:border-box}
-body{margin:0;background:#f7f8f5;color:#1C2B23;font-family:Nunito,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-#sh{max-width:36rem;margin:0 auto;padding:2.5rem 1.25rem 4rem}
-.reduog-booting #sh{display:none}
-.sh-brand{display:flex;align-items:center;gap:.7rem}
-.sh-logo{width:52px;height:52px;border-radius:16px;background:#0E5A41;display:flex;align-items:center;justify-content:center;flex:0 0 52px}
-.sh-name{font-size:1.35rem;font-weight:900;line-height:1.1}
-.sh-name b{color:#0E5A41}
-.sh-sub{color:#5F7268;font-weight:700;font-size:.92rem}
-#sh h1{margin:.9rem 0 0;font-size:1.85rem;font-weight:900;line-height:1.15}
-.sh-lede{margin:.5rem 0 0;color:#5F7268;font-size:1rem;line-height:1.5}
-.sh-tabs{margin-top:1.5rem;display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
-.sh-tab{border:2px solid #DFE8E1;background:#fff;border-radius:1rem;padding:.8rem;font:inherit;font-weight:900;cursor:pointer;min-height:52px;color:#1C2B23}
-.sh-tab[aria-selected="true"]{border-color:#0E5A41;background:#E9F2EC}
-.sh-fields{margin-top:1.5rem;display:flex;flex-direction:column;gap:1rem}
-.sh-fields label,.sh-fields legend{font-weight:800;display:block}
-.sh-fields fieldset{border:0;margin:0;padding:0}
-.sh-in{margin-top:.35rem;width:100%;border:2px solid #DFE8E1;background:#fff;border-radius:1rem;padding:.95rem 1rem;font:inherit;font-size:1.05rem;color:#1C2B23;min-height:56px}
-.sh-in:focus{outline:3px solid #BFE3D2;border-color:#0E5A41}
-.sh-row{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
-.sh-choice{border:2px solid #DFE8E1;background:#fff;border-radius:1rem;padding:.9rem .6rem;font:inherit;font-weight:900;cursor:pointer;min-height:56px;color:#1C2B23;width:100%}
-.sh-choice[aria-pressed="true"]{border-color:#0E5A41;background:#E9F2EC}
-.sh-pwwrap{position:relative}
-.sh-show{position:absolute;right:.4rem;top:50%;transform:translateY(-38%);border:0;background:none;font:inherit;font-weight:900;color:#0E5A41;cursor:pointer;padding:.6rem;min-height:44px}
-.sh-go{width:100%;border:0;border-radius:1rem;background:#0E5A41;color:#fff;padding:1rem;font:inherit;font-size:1.12rem;font-weight:900;cursor:pointer;min-height:60px}
-.sh-go:disabled{opacity:.55}
-.sh-ghost{width:100%;border:2px solid #DFE8E1;background:#fff;border-radius:1rem;padding:.9rem;font:inherit;font-size:1.05rem;font-weight:900;color:#0E5A41;cursor:pointer;min-height:56px}
-.sh-link{border:0;background:none;font:inherit;font-weight:800;color:#0E5A41;text-decoration:underline;text-underline-offset:4px;cursor:pointer;padding:.7rem .4rem;min-height:44px}
-.sh-err{display:none;border-radius:1rem;background:#FDE8E8;color:#7F1D1D;padding:.85rem 1rem;font-weight:800;line-height:1.45}
-.sh-ok{display:none;border-radius:1rem;background:#E5F6EE;color:#14532D;padding:.85rem 1rem;font-weight:800;line-height:1.45}
-.sh-note{text-align:center;color:#5F7268;font-weight:600;line-height:1.5;margin:0}
-[data-mode="signin"] .only-signup,[data-mode="signin"] .only-forgot,
-[data-mode="signup"] .only-forgot,[data-mode="signup"] .only-signin,
-[data-mode="forgot"] .only-signup,[data-mode="forgot"] .only-signin,[data-mode="forgot"] .not-forgot{display:none!important}
-/* Library skeleton home: what a signed-in student sees the instant
-   the page opens, while the app parts load quietly behind it. It is
-   plain HTML in this file (personalised from this phone's saved
-   account), so it paints with the first bytes on any connection —
-   there is no percent bar and no spinner screen to get stuck on. */
-#sh-boot{position:fixed;inset:0;z-index:50;background:#f7f8f5;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch}
-.reduog-booting #sh-boot{display:block}
-.sk-wrap{max-width:36rem;margin:0 auto;padding:2rem 1.25rem 11rem}
-.sk-stream{margin-left:auto;background:#E9F2EC;color:#0E5A41;font-weight:900;font-size:.8rem;border-radius:999px;padding:.35rem .7rem;white-space:nowrap}
-.sk-hi{margin:1.6rem 0 0;font-size:1.7rem;font-weight:900;line-height:1.2}
-.sk-sub{margin:.35rem 0 0;color:#5F7268;font-weight:700}
-.sk-grid{margin-top:1.4rem;display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
-.sk-card{background:#fff;border:2px solid #E3EBE5;border-radius:1.25rem;padding:1rem;min-height:7.2rem}
-.sk-ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:1.15rem}
-.sk-name{margin-top:.65rem;font-weight:900;font-size:1.05rem;line-height:1.25}
-.sk-am{color:#5F7268;font-weight:700;font-size:.9rem;margin-top:.15rem}
-.sk-cont{margin-top:.8rem;background:#0E5A41;border-radius:1.25rem;padding:1.1rem;color:#fff}
-.sk-cont b{font-size:1.1rem}
-.sk-cont span{display:block;opacity:.85;font-weight:700;margin-top:.2rem}
-.sk-shine{background:#E3EBE5;border-radius:.6rem;animation:sk-pulse 1.6s ease-in-out infinite}
-@keyframes sk-pulse{0%,100%{opacity:.55}50%{opacity:1}}
-@media (prefers-reduced-motion:reduce){.sk-shine,.sk-dot{animation:none}}
-.sk-pill{position:fixed;left:50%;transform:translateX(-50%);z-index:52;bottom:max(96px,calc(env(safe-area-inset-bottom,0px) + 96px));display:flex;align-items:center;gap:.55rem;background:#14532D;color:#fff;font-weight:800;font-size:.88rem;padding:.6rem 1rem;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:92vw;text-align:center}
-.sk-dot{width:9px;height:9px;border-radius:50%;background:#7BE3AE;flex:0 0 9px;animation:sk-pulse 1.2s ease-in-out infinite}
-.sk-nav{position:fixed;left:0;right:0;bottom:0;z-index:51;background:#fff;border-top:2px solid #E3EBE5;display:grid;grid-template-columns:repeat(5,1fr);padding:.55rem .25rem max(.55rem,env(safe-area-inset-bottom,0px))}
-.sk-nav span{text-align:center;color:#5F7268;font-weight:800;font-size:.72rem;line-height:1.5}
-.sk-nav span:first-child{color:#0E5A41}
-.sk-nav i{display:block;font-style:normal;font-size:1.15rem;line-height:1.2}
-</style>
+<link rel="stylesheet" href="assets/app.6890c4aa.css" />
+
+</head>
+<body>
+<div data-generated-space-root=""><div id="reduog-splash"></div></div>
+<script>/* Fast loads stay splash-free: paint only the plain app background
+   until core renders the real sign-in / library screen directly.
+   Slow connection only: if core still has not rendered after 3
+   seconds, show one small loading line with Retry inside the splash,
+   so a blank page never looks broken. The loader removes the whole
+   splash (line included) the moment core renders. */
+(function () {
+  try {
+    var el = document.getElementById("reduog-splash");
+    if (el) el.setAttribute("style", "min-height:100dvh;background:#f7f8f5");
+    document.documentElement.style.background = "#f7f8f5";
+    if (!el) return;
+    /* Password-reset landing has its own screen; never cover it. */
+    if (/[?&](mode=resetPassword|reset)(&|=|$)/.test(window.location.search)) return;
+    setTimeout(function () {
+      try {
+        if (!document.body.contains(el) || el.firstChild) return;
+        var box = document.createElement("div");
+        box.setAttribute("role", "status");
+        box.setAttribute("aria-live", "polite");
+        box.style.cssText = "min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:Nunito,system-ui,sans-serif;color:#1C2B23";
+        box.innerHTML =
+          '<style>@keyframes reduog-spin{to{transform:rotate(360deg)}}' +
+          '@media (prefers-reduced-motion:reduce){.reduog-spin{animation:none!important}}</style>' +
+          '<div class="reduog-spin" aria-hidden="true" style="width:34px;height:34px;border-radius:50%;border:4px solid #D8E4DA;border-top-color:#0E5A41;animation:reduog-spin .9s linear infinite"></div>' +
+          '<p style="margin:0;font-size:16px;font-weight:800">Loading\u2026 slow connection, please wait</p>' +
+          '<p style="margin:0;font-size:14px;font-weight:600;opacity:.7">Remedial UOG 2019 is still opening. Keep this page open.</p>' +
+          '<button type="button" id="reduog-slow-retry" style="min-height:48px;padding:12px 30px;border:0;border-radius:999px;background:#0E5A41;color:#fff;font:800 15px Nunito,system-ui,sans-serif;cursor:pointer">Retry</button>';
+        el.appendChild(box);
+        var btn = box.querySelector("#reduog-slow-retry");
+        if (btn) btn.addEventListener("click", function () { window.location.reload(); });
+      } catch (e) {}
+    }, 3000);
+  } catch (e) {}
+})();
+</script></div></div>
+<script src="assets/backend.17d92b8f.js"></script>
 <script>
-/* Remedial UOG 2019 — shell-first loader (2G perfect).
-   First open, signed out: ONLY this file downloads. The sign-in /
-   sign-up / forgot shell below is plain HTML + a little inline
-   script, so it paints and works on any connection, however slow.
-   Signed in (or just signed in): the library skeleton home paints
-   at once from this file — name, stream and subjects from the
-   account saved on this phone — while the app parts load quietly
-   behind it and swap in when ready. There is no percent bar, no
-   spinner screen and no slow-connection error to get stuck on.
-   Only css + backend + core are needed to open the app; head
-   (update checker, scroll helpers) loads after the app is already
-   on screen, study/mock load in the background / per screen, and
-   pdf only when a PDF is opened. On fast connections the parts are
-   quietly pre-downloaded into cache while the student types; on
-   2G/3G or save-data nothing extra downloads until sign-in.
-   Parts are cache-first: Cache Storage first, then the browser's
-   own HTTP cache without revalidation (hashed names are immutable,
-   so a part cached by an older version is reused as-is — a phone
-   coming from .37 only downloads the changed head/backend, and a
-   phone that opened 1.1.1 downloads no chunk at all). Whatever
-   still has to download retries itself with backoff forever. */
+/* Remedial UOG 2019 — split loader.
+   Four parts with hashed filenames (a changed part always gets a new
+   name, so an old cached part can never mix with a new shell):
+     core  — sign-in screen and app shell, renders immediately
+     study — lessons/definitions/diagrams, background
+     mock  — mock exam papers (separate versions), background
+     pdf   — PDF viewer, idle / when a PDF is opened
+   Nothing waits on study/mock/pdf: a cached session and the Library
+   shell show as soon as core arrives, sign-in is never held for data
+   parts, and when they land the screen refreshes in place with the
+   exact lessons/exams (placeholders in core keep early screens safe). */
 (function () {
   var CHUNKS = {
-    head: "assets/head.7c826301.js",
-    backend: "assets/backend.79a4a5d6.js",
     core: "assets/core.564e7eca.js",
     study: "assets/study.21a79dbc78.js",
     mock: "assets/mock.3c2b7f8c98.js",
-    pdf: "assets/pdf.6076126633.js",
-    css: "assets/app.6890c4aa.css"
+    pdf: "assets/pdf.6076126633.js"
   };
-  var isApk = false;
-  try {
-    isApk = !!((window.ReduogApp &&
-        typeof window.ReduogApp.checkForUpdates === "function") ||
-      location.hostname === "reduog.local" ||
-      !/^https?:$/.test(location.protocol));
-  } catch (e) {}
-  var conn = null;
-  try { conn = navigator.connection || null; } catch (e) {}
-  var slowNet = !!(conn && (conn.saveData ||
-    /^(slow-2g|2g|3g)$/.test(conn.effectiveType || "")));
-  var cachePromise = null;
-  function chunkCache() {
-    if (isApk || !("caches" in window)) return Promise.resolve(null);
-    if (!cachePromise) {
-      cachePromise = caches.open("reduog-chunks-v1").catch(function () { return null; });
-    }
-    return cachePromise;
-  }
-  /* ---- fetch one part, cache-first, stall-detect + auto-retry ---- */
-  function fetchOnce(url, name, attempt) {
-    var ctrl = ("AbortController" in window) ? new AbortController() : null;
-    /* First try: force-cache — a hashed part the browser already
-       holds (downloaded by an older version) is reused instantly,
-       with no revalidation round-trip on a slow link. Retries use
-       reload, so a damaged cache entry can never trap the open. */
-    var opts = { credentials: "same-origin",
-      cache: attempt <= 1 ? "force-cache" : "reload" };
-    if (ctrl) opts.signal = ctrl.signal;
-    try { opts.priority = "high"; } catch (e) {}
-    return fetch(url, opts).then(function (res) {
-      if (!res.ok) throw new Error(url + " " + res.status);
-      if (!res.body || !res.body.getReader) return res.blob();
-      var reader = res.body.getReader();
-      var parts = [], lastByte = Date.now(), stallTimer = null;
-      function armStall() {
-        if (stallTimer) clearInterval(stallTimer);
-        stallTimer = setInterval(function () {
-          if (Date.now() - lastByte > 20000 && ctrl) {
-            clearInterval(stallTimer);
-            try { ctrl.abort(); } catch (e) {}
-          }
-        }, 2000);
-      }
-      armStall();
-      function step() {
-        return reader.read().then(function (r) {
-          if (r.done) {
-            if (stallTimer) clearInterval(stallTimer);
-            return new Blob(parts, {
-              type: name === "css" ? "text/css" : "text/javascript"
-            });
-          }
-          lastByte = Date.now();
-          parts.push(r.value);
-          return step();
-        }, function (err) {
-          if (stallTimer) clearInterval(stallTimer);
-          throw err;
-        });
-      }
-      return step();
-    });
-  }
-  function fetchPart(name) {
-    var url = CHUNKS[name];
-    return chunkCache().then(function (cache) {
-      var fromCache = cache
-        ? cache.match(url).catch(function () { return null; })
-        : Promise.resolve(null);
-      return fromCache.then(function (hit) {
-        if (hit) return hit.blob();
-        var attempt = 0;
-        function tryFetch() {
-          attempt++;
-          return fetchOnce(url, name, attempt).then(function (blob) {
-            if (!blob || blob.size === 0) throw new Error(url + " empty");
-            if (cache) {
-              try {
-                cache.put(url, new Response(blob.slice(0), {
-                  headers: { "Content-Type": blob.type || "text/javascript" }
-                })).catch(function () {});
-              } catch (e) {}
-            }
-            return blob;
-          }).catch(function () {
-            /* Never give up on a slow/flaky link: keep retrying in
-               the background with capped backoff until it lands. */
-            return new Promise(function (res) {
-              setTimeout(res, Math.min(attempt * 2000, 15000));
-            }).then(tryFetch);
-          });
-        }
-        return tryFetch();
-      });
-    });
-  }
-  /* ---- execute a downloaded part (blob) or classic tag fallback ---- */
-  function runBlob(blob) {
-    return new Promise(function (resolve, reject) {
-      var objUrl = URL.createObjectURL(blob);
+  var loaded = {}, loading = {}, dataReady = false, pillTimer = null, pill = null;
+  function load(name) {
+    if (loaded[name]) return Promise.resolve();
+    if (loading[name]) return loading[name];
+    loading[name] = new Promise(function (resolve, reject) {
       var s = document.createElement("script");
-      s.src = objUrl;
-      s.onload = function () { URL.revokeObjectURL(objUrl); resolve(); };
-      s.onerror = function () { URL.revokeObjectURL(objUrl); reject(new Error("run")); };
+      s.src = CHUNKS[name];
+      s.async = true;
+      if (name !== "core") { try { s.fetchPriority = name === "pdf" ? "low" : "auto"; } catch (e) {} }
+      s.onload = function () {
+        loaded[name] = true;
+        if (name === "study" || name === "mock") {
+          // Lessons/diagrams (study) or exam papers (mock) just landed:
+          // refresh the current screen in place so unit images and the
+          // Start/Continue buttons appear without leaving the page.
+          if (name === "study") window.__reduogStudyReady = true;
+          if (name === "mock") window.__reduogMockReady = true;
+          try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
+        }
+        if (name === "pdf") {
+          window.__reduogPdfReady = true;
+          try { window.__reduogRealE6 = e6; } catch (e) {}
+        }
+        resolve();
+      };
+      s.onerror = function () { loading[name] = null; reject(new Error(name)); };
       document.head.appendChild(s);
     });
+    return loading[name];
   }
-  function runClassic(name) {
-    var attempt = 0;
-    function once() {
-      attempt++;
-      return new Promise(function (resolve, reject) {
-        var s = document.createElement("script");
-        s.src = CHUNKS[name] + (!isApk && attempt > 1
-          ? "?r=" + attempt + "-" + Date.now() : "");
-        s.async = false;
-        s.onload = resolve;
-        s.onerror = function () { reject(new Error(name)); };
-        document.head.appendChild(s);
-      }).catch(function () {
-        return new Promise(function (res) {
-          setTimeout(res, Math.min(attempt * 2000, 15000));
-        }).then(once);
-      });
-    }
-    return once();
-  }
-  var partPromises = {}, partDone = {};
-  function loadPart(name) {
-    if (partDone[name]) return Promise.resolve();
-    if (partPromises[name]) return partPromises[name];
-    var p;
-    if (isApk) {
-      p = (name === "css") ? Promise.resolve() : runClassic(name);
-    } else {
-      p = fetchPart(name).then(function (blob) {
-        if (name === "css") {
-          return blob.text().then(function (text) {
-            var st = document.createElement("style");
-            st.textContent = text;
-            document.head.appendChild(st);
-          });
-        }
-        return runBlob(blob);
-      }).catch(function () {
-        if (name === "css") {
-          return new Promise(function (resolve) {
-            var l = document.createElement("link");
-            l.rel = "stylesheet"; l.href = CHUNKS.css;
-            l.onload = resolve; l.onerror = resolve;
-            document.head.appendChild(l);
-          });
-        }
-        return runClassic(name);
-      });
-    }
-    partPromises[name] = p.then(function () {
-      partDone[name] = true;
-      if (name === "study") window.__reduogStudyReady = true;
-      if (name === "mock") window.__reduogMockReady = true;
-      if (name === "pdf") {
-        window.__reduogPdfReady = true;
-        try { window.__reduogRealE6 = e6; } catch (e) {}
-      }
-      if (name === "study" || name === "mock") {
-        try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
-      }
-    }, function (err) {
-      partPromises[name] = null;
-      throw err;
-    });
-    return partPromises[name];
-  }
-  /* APK keeps its stylesheet link (local file, no download cost). */
-  if (isApk) {
-    var apkCss = document.createElement("link");
-    apkCss.rel = "stylesheet"; apkCss.href = CHUNKS.css;
-    document.head.appendChild(apkCss);
-  }
-  function waitBody() {
-    return new Promise(function (resolve) {
-      if (document.body) return resolve();
-      document.addEventListener("DOMContentLoaded", function () { resolve(); });
-    });
-  }
-  /* ---- study/mock: only after sign-in (or on demand) ---- */
-  var dataStarted = false, pill = null, pillTimer = null;
-  function signedIn() {
-    try {
-      return !!(localStorage.getItem("study-app-token") ||
-        localStorage.getItem("reduog-admin-firebase-session"));
-    } catch (e) { return false; }
-  }
+  window.__reduogLoadPdf = function () { return load("pdf"); };
+  window.__reduogLoadStudy = function () { return load("study"); };
+  // Tiny inline note only if lessons/exams are genuinely still arriving
+  // after a grace period (cached loads never show it); no loading page.
   function showPillLater() {
     pillTimer = setTimeout(function () {
-      if (partDone.study && partDone.mock) return;
-      if (pill || !document.body) return;
+      if (dataReady || pill || !document.body) return;
       pill = document.createElement("div");
       pill.setAttribute("role", "status");
-      pill.textContent = "Lessons & exams loading in the background — your library is open.";
+      pill.textContent = "Loading lessons & exams…";
       pill.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);z-index:60;" +
         "bottom:max(84px,calc(env(safe-area-inset-bottom,0px) + 84px));background:#14532D;color:#fff;" +
         "font:700 13px Nunito,system-ui,sans-serif;padding:8px 14px;border-radius:999px;" +
-        "box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;text-align:center;max-width:92vw";
+        "box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;white-space:nowrap";
       document.body.appendChild(pill);
-    }, 1200);
+    }, 3000);
   }
   function hidePill() {
     if (pillTimer) { clearTimeout(pillTimer); pillTimer = null; }
     if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
     pill = null;
   }
-  function loadData() {
-    if (dataStarted) return;
-    dataStarted = true;
-    showPillLater();
-    var done = function () {
+  function loadData(attempt) {
+    return Promise.all([load("study"), load("mock")]).then(function () {
+      dataReady = true;
       hidePill();
       try { if (window.__reduogRefreshData) window.__reduogRefreshData(); } catch (e) {}
-    };
-    var retry = function () {
-      dataStarted = false;
-      setTimeout(function () { if (signedIn()) loadData(); }, 5000);
-    };
-    if (slowNet && !isApk) {
-      /* 2G/3G: one part at a time — lessons usable sooner, sign-in
-         and sync requests are not split across two big downloads. */
-      loadPart("study").then(function () { return loadPart("mock"); })
-        .then(done).catch(retry);
-    } else {
-      Promise.all([loadPart("study"), loadPart("mock")]).then(done).catch(retry);
-    }
-  }
-  function watchSignIn() {
-    if (signedIn()) { loadData(); return; }
-    var iv = setInterval(function () {
-      if (signedIn()) { clearInterval(iv); loadData(); }
-    }, 1500);
-    try {
-      window.addEventListener("storage", function () {
-        if (signedIn()) { clearInterval(iv); loadData(); }
-      });
-    } catch (e) {}
-  }
-  window.__reduogLoadPdf = function () { return loadPart("pdf"); };
-  window.__reduogLoadStudy = function () { return loadPart("study"); };
-  window.__reduogLoadMock = function () { return loadPart("mock"); };
-  /* ---- font: never blocks sign-in; skipped on 2G/save-data ---- */
-  function loadFontLater() {
-    if (slowNet) return;
-    var idle = window.requestIdleCallback ||
-      function (fn) { return setTimeout(fn, 2000); };
-    idle(function () {
-      var l = document.createElement("link");
-      l.rel = "stylesheet";
-      l.href = "https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400..1000;1,400..1000&display=swap";
-      document.head.appendChild(l);
-    }, { timeout: 4000 });
-  }
-  /* Drop cached parts from older builds (hashed names change). */
-  function cleanOldCache() {
-    chunkCache().then(function (cache) {
-      if (!cache) return;
-      var keep = {};
-      Object.keys(CHUNKS).forEach(function (k) {
-        keep[new URL(CHUNKS[k], location.href).href] = 1;
-      });
-      cache.keys().then(function (reqs) {
-        reqs.forEach(function (r) {
-          if (!keep[r.url]) cache.delete(r).catch(function () {});
-        });
-      }).catch(function () {});
-    });
-  }
-  /* Only truly offline gets a note — in the skeleton's quiet pill,
-     never an error screen — and it clears itself when connection
-     returns. Slow internet is never an error and never a percent:
-     the library home is already on screen while parts arrive. */
-  function noteOffline() {
-    var el = document.getElementById("reduog-load-sub");
-    if (!el) return;
-    el.textContent = navigator.onLine === false
-      ? "You are offline — your library opens by itself when internet returns."
-      : "Opening your library…";
-  }
-  try {
-    window.addEventListener("offline", noteOffline);
-    window.addEventListener("online", function () {
-      noteOffline();
-      if (bootWanted && !rendered) boot();
-    });
-  } catch (e) {}
-  var rendered = false, bootWanted = false, booting = false;
-  var essentialBlobs = {}, essentialRan = {};
-  function downloadEssential(name) {
-    if (essentialRan[name]) return Promise.resolve(null);
-    if (!essentialBlobs[name]) {
-      essentialBlobs[name] = fetchPart(name).catch(function (err) {
-        essentialBlobs[name] = null;
-        throw err;
-      });
-    }
-    return essentialBlobs[name];
-  }
-  function runEssential(name, blob) {
-    if (essentialRan[name]) return Promise.resolve();
-    var run;
-    if (isApk) {
-      run = (name === "css") ? Promise.resolve() : runClassic(name);
-    } else if (name === "css") {
-      run = blob.text().then(function (text) {
-        var st = document.createElement("style");
-        st.textContent = text;
-        document.head.appendChild(st);
-      });
-    } else {
-      run = runBlob(blob).catch(function () { return runClassic(name); });
-    }
-    return run.then(function () {
-      essentialRan[name] = true;
-      partDone[name] = true;
-    });
-  }
-  function showSkeleton() {
-    try {
-      if (document.documentElement.className.indexOf("reduog-booting") === -1) {
-        document.documentElement.className += " reduog-booting";
-      }
-      if (window.__reduogPaintSkeleton) window.__reduogPaintSkeleton();
-      noteOffline();
-    } catch (e) {}
-  }
-  /* Head (update checker, scroll/nav helpers) is never needed to
-     open the app, so on the web it loads behind the already-open
-     app. The APK keeps the original order — local files cost no
-     download, and its native updater reads the version from head. */
-  function loadHeadInBackground() {
-    if (isApk || partDone.head) return;
-    loadPart("head").catch(function () {
-      setTimeout(loadHeadInBackground, 5000);
-    });
-  }
-  /* Remember name + stream for the next open's skeleton home, so it
-     paints personalised without parsing the whole saved database. */
-  function saveSkeletonHint() {
-    try {
-      var token = localStorage.getItem("study-app-token");
-      if (!token) return;
-      var db = JSON.parse(localStorage.getItem("reduog-db-v1") || "null");
-      if (!db || !db.sessions || !db.accounts) return;
-      var sess = db.sessions[token];
-      if (!sess) return;
-      for (var i = 0; i < db.accounts.length; i++) {
-        var a = db.accounts[i];
-        if (a.email === sess.email) {
-          localStorage.setItem("reduog-skeleton-v1", JSON.stringify({
-            name: (a.profile && a.profile.name) ||
-              (a.kyc && a.kyc.fullName) || "",
-            stream: (a.profile && a.profile.stream) ||
-              (a.kyc && a.kyc.stream) || ""
-          }));
-          return;
-        }
-      }
-    } catch (e) {}
-  }
-  function boot() {
-    if (rendered || booting) return;
-    booting = true;
-    bootWanted = true;
-    if (!window.__reduogHeavyAt) window.__reduogHeavyAt = Date.now();
-    /* The skeleton home is already on screen. Behind it, only the
-       three parts the app needs to open download in parallel —
-       cache-first, so a repeat open usually downloads nothing.
-       Head, study, mock and pdf all come later, per screen. */
-    var cssP, backendP, coreP, seq;
-    if (isApk) {
-      cssP = Promise.resolve(null);
-      seq = runEssential("head", null)
-        .then(waitBody)
-        .then(function () { return runEssential("backend", null); })
-        .then(function () { return runEssential("core", null); });
-    } else {
-      cssP = downloadEssential("css").catch(function () { return null; });
-      backendP = downloadEssential("backend");
-      coreP = downloadEssential("core");
-      /* Execute backend (needs body), then core. Downloads above
-         already run in parallel; only execution waits its turn. */
-      seq = waitBody()
-        .then(function () { return backendP; })
-        .then(function (b) { return runEssential("backend", b); })
-        .then(function () { return coreP; })
-        .then(function (b) { return runEssential("core", b); });
-    }
-    var cssSeq = cssP.then(function (b) {
-      return b ? runEssential("css", b) : null;
-    }).catch(function () {});
-    Promise.all([cssSeq, seq]).then(function () {
-      booting = false;
-      if (rendered) return;
-      rendered = true;
-      var root = document.querySelector("[data-generated-space-root]");
-      if (root) root.innerHTML = "";
-      window.__reduogRender();
-      /* Keep the skeleton home up until the app has actually
-         painted its first screen — removing it in the same frame
-         as render would flash a blank page on a slow phone. */
-      var bootEl = document.getElementById("sh-boot");
-      var paintTries = 0;
-      (function removeSkeletonWhenPainted() {
-        paintTries++;
-        var painted = root && root.children && root.children.length > 0 &&
-          (root.textContent || "").trim().length > 0;
-        if (painted || paintTries > 300) {
-          if (bootEl && bootEl.parentNode) bootEl.parentNode.removeChild(bootEl);
-          try {
-            document.documentElement.className =
-              document.documentElement.className.replace(/\s*reduog-booting/g, "");
-          } catch (e) {}
-          return;
-        }
-        if (window.requestAnimationFrame) {
-          window.requestAnimationFrame(removeSkeletonWhenPainted);
-        } else {
-          setTimeout(removeSkeletonWhenPainted, 50);
-        }
-      })();
-      /* App is open: everything else arrives quietly behind it. */
-      loadHeadInBackground();
-      loadFontLater();
-      cleanOldCache();
-      saveSkeletonHint();
-      /* Lessons/exams start downloading in the background right
-         away (cache-first), so tapping Study or Exams never waits
-         on a download screen; screens update in place when ready. */
-      watchSignIn();
     }).catch(function () {
-      booting = false;
-      if (rendered) return;
-      noteOffline();
-      setTimeout(boot, 5000);
+      if ((attempt || 0) < 3) setTimeout(function () { loadData((attempt || 0) + 1); }, 3000);
+      else hidePill();
     });
   }
-  /* The shell calls this after a successful sign-in / sign-up (and
-     for the admin, whose sign-in stays in the full app). The
-     skeleton home shows at once; the app swaps in when ready. */
-  window.__reduogLoadApp = function () { showSkeleton(); boot(); };
-  window.__reduogRetryLoad = boot;
-  /* Fast connection only: quietly warm the cache while the student
-     is on the shell, so sign-in opens the app at once. Never on
-     2G/3G/save-data — there, sign-in itself stays the only download
-     until it succeeds. Download only; nothing executes early. */
-  window.__reduogPrefetchApp = function () {
-    if (isApk || slowNet || bootWanted) return;
-    if (!conn || conn.effectiveType !== "4g") return;
-    var names = ["css", "backend", "core", "head"];
-    var i = 0;
-    (function next() {
-      if (bootWanted || i >= names.length) return;
-      downloadEssential(names[i++]).then(next, next);
-    })();
-  };
-  /* Returning signed-in student, admin session, reset link, APK:
-     skeleton home at once, app parts cache-first behind it. A fresh
-     signed-out open waits on the shell — no heavy download. */
-  var q = "";
-  try { q = window.location.search || ""; } catch (e) {}
-  var authParam = /[?&]auth=(signin|forgot)(&|=|$)/.test(q);
-  var resetMode = /[?&](mode=resetPassword|oobCode=|reset=)/.test(q);
-  if (isApk || resetMode || (signedIn() && !authParam)) {
-    showSkeleton();
-    boot();
+  function showLoadError() {
+    var root = document.querySelector("[data-generated-space-root]");
+    if (!root) return;
+    root.innerHTML = '<div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;font-family:system-ui,sans-serif">'
+      + '<p style="font-size:17px;font-weight:700;margin:0">Remedial UOG 2019 could not load.</p>'
+      + '<p style="margin:0;opacity:.75">Check your connection, then tap Reload.</p>'
+      + '<button type="button" onclick="location.reload()" style="min-height:48px;padding:12px 28px;border:0;border-radius:999px;background:#0E5A41;color:#fff;font-size:16px;font-weight:800">Reload</button></div>';
   }
-})();
-</script>
-</head>
-<body>
-<div data-generated-space-root="">
-<main id="sh" data-mode="signin">
-  <div class="sh-brand">
-    <span class="sh-logo" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 4 2.5 8.6 12 13.2l7.6-3.7V15h2V8.6L12 4Z" fill="#fff"/><path d="M6 11.4v3.9c0 1.7 2.7 3.2 6 3.2s6-1.5 6-3.2v-3.9l-6 2.9-6-2.9Z" fill="#fff"/></svg></span>
-    <span><span class="sh-name">Remedial UOG <b>2019</b></span><br />
-    <span class="sh-sub">University of Gondar remedial study</span></span>
-  </div>
-  <h1 id="sh-title">Welcome back to Remedial UOG 2019</h1>
-  <p class="sh-lede" id="sh-lede">Your account keeps your schedule, lessons, practice answers and progress safe — and tracks every step of your studying so nothing is lost.</p>
-  <div class="sh-tabs" role="tablist" aria-label="Account">
-    <button type="button" class="sh-tab" id="sh-tab-signin" role="tab" aria-selected="true">Sign in</button>
-    <button type="button" class="sh-tab" id="sh-tab-signup" role="tab" aria-selected="false">Sign up</button>
-  </div>
-  <form class="sh-fields" id="sh-form" novalidate>
-    <div class="only-signup"><label for="sh-first">First name</label>
-      <input class="sh-in" id="sh-first" name="firstName" autocomplete="given-name" maxlength="40" placeholder="e.g. Nathenael" /></div>
-    <div class="only-signup"><label for="sh-second">Second name</label>
-      <input class="sh-in" id="sh-second" name="secondName" autocomplete="additional-name" maxlength="40" placeholder="e.g. Wolde" /></div>
-    <div class="only-signup"><label for="sh-last">Last name</label>
-      <input class="sh-in" id="sh-last" name="lastName" autocomplete="family-name" maxlength="40" placeholder="e.g. Teshome" /></div>
-    <div><label for="sh-email" id="sh-email-label">Email</label>
-      <input class="sh-in" id="sh-email" name="email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com" /></div>
-    <div class="only-signup"><label for="sh-phone">Phone number</label>
-      <input class="sh-in" id="sh-phone" name="phone" type="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 0911 234 567" /></div>
-    <fieldset class="only-signup"><legend>Stream</legend>
-      <div class="sh-row" style="margin-top:.35rem">
-        <button type="button" class="sh-choice" id="sh-stream-natural" aria-pressed="false">🔬 Natural Science</button>
-        <button type="button" class="sh-choice" id="sh-stream-social" aria-pressed="false">🌍 Social Science</button>
-      </div></fieldset>
-    <fieldset class="only-signup"><legend>Gender</legend>
-      <div class="sh-row" style="margin-top:.35rem">
-        <button type="button" class="sh-choice" id="sh-gender-male" aria-pressed="false">Male</button>
-        <button type="button" class="sh-choice" id="sh-gender-female" aria-pressed="false">Female</button>
-      </div></fieldset>
-    <div class="not-forgot"><label for="sh-password">Password</label>
-      <div class="sh-pwwrap">
-        <input class="sh-in" id="sh-password" name="password" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Your 6 numbers" />
-        <button type="button" class="sh-show" id="sh-show" aria-label="Show password">Show</button>
-      </div></div>
-    <div class="only-signup"><label for="sh-confirm">Confirm password</label>
-      <input class="sh-in" id="sh-confirm" name="confirm" type="password" inputmode="numeric" autocomplete="new-password" placeholder="Same 6 numbers again" /></div>
-    <p class="sh-err" id="sh-err" role="alert"></p>
-    <p class="sh-ok" id="sh-ok" role="status"></p>
-    <button type="submit" class="sh-go" id="sh-go">Sign in →</button>
-    <button type="button" class="sh-ghost only-forgot" id="sh-back">← Back to sign in</button>
-    <div class="only-signin" style="text-align:right">
-      <button type="button" class="sh-link" id="sh-forgot">Forgot password?</button>
-    </div>
-    <p class="sh-note only-signup">Already have an account but forgot your password?
-      <button type="button" class="sh-link" id="sh-forgot2">Reset it here</button></p>
-    <section class="only-signin" aria-label="Contact us" style="margin-top:.5rem">
-      <p style="text-align:center;font-weight:800;color:#5F7268;margin:0 0 10px">Contact us if something goes wrong during sign-in</p>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <a href="mailto:bereket.wmicheal.g@gmail.com?subject=Remedial%20UOG%202019%20—%20sign-in%20help" aria-label="Contact us on Gmail" style="display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:12px 8px;border-radius:16px;border:2px solid #DFE8E1;background:#fff;color:#0E5A41;font-weight:900;font-size:16px;text-decoration:none"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="#fff" stroke="#EA4335" stroke-width="1.8"/><path d="M3.8 7.2 12 13l8.2-5.8" fill="none" stroke="#EA4335" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Gmail</span></a>
-        <a href="https://t.me/uogGod" target="_blank" rel="noreferrer" aria-label="Contact us on Telegram @uogGod" style="display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:12px 8px;border-radius:16px;border:2px solid #DFE8E1;background:#fff;color:#0E5A41;font-weight:900;font-size:16px;text-decoration:none"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#229ED9"/><path d="M17.9 6.1 5.7 10.8c-.85.33-.83 1.45.03 1.75l3.05 1.02 1.18 3.68c.23.72 1.13 1 1.71.5l1.72-1.63 3.18 2.36c.68.5 1.67.16 1.86-.66l2.02-10.55c.2-1.03-.72-1.83-1.55-1.25Z" fill="#fff"/></svg><span>Telegram</span></a>
-      </div>
-    </section>
-  </form>
-</main>
-</div>
-<div id="sh-boot">
-  <div class="sk-wrap" aria-hidden="true">
-    <div class="sh-brand">
-      <span class="sh-logo"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 4 2.5 8.6 12 13.2l7.6-3.7V15h2V8.6L12 4Z" fill="#fff"/><path d="M6 11.4v3.9c0 1.7 2.7 3.2 6 3.2s6-1.5 6-3.2v-3.9l-6 2.9-6-2.9Z" fill="#fff"/></svg></span>
-      <span><span class="sh-name">Remedial UOG <b>2019</b></span><br />
-      <span class="sh-sub">University of Gondar remedial study</span></span>
-      <span class="sk-stream" id="sk-stream" style="display:none"></span>
-    </div>
-    <p class="sk-hi" id="sk-hi">Welcome back</p>
-    <p class="sk-sub" id="sk-sub">Your library</p>
-    <div class="sk-grid" id="sk-grid">
-      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
-      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
-      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
-      <div class="sk-card"><div class="sk-shine" style="width:44px;height:44px;border-radius:14px"></div><div class="sk-shine" style="height:18px;margin-top:14px;width:75%"></div><div class="sk-shine" style="height:14px;margin-top:8px;width:50%"></div></div>
-    </div>
-    <div class="sk-cont"><b>Continue studying</b><span>Your schedule, lessons and progress stay saved on this phone.</span></div>
-  </div>
-  <div class="sk-pill" role="status" aria-live="polite"><span class="sk-dot" aria-hidden="true"></span><span id="reduog-load-sub">Opening your library…</span></div>
-  <nav class="sk-nav" aria-hidden="true">
-    <span><i>▦</i>Library</span><span><i>▶</i>Study</span><span><i>✎</i>Exams</span><span><i>🗓</i>Planner</span><span><i>◉</i>Progress</span>
-  </nav>
-</div>
-<script>
-/* Paint the skeleton home from the account saved on this phone:
-   greeting, stream and that stream's real subjects. Runs inline
-   right after the skeleton markup, so the home is personalised
-   before first paint; the loader re-runs it after a fresh sign-in.
-   No network, no percent — the app swaps in behind the quiet pill
-   when its parts are ready. */
-(function () {
-  var SUBJECTS = {
-    social: [
-      ["Mathematics", "ሂሳብ", "∑", "#3B4FD8"],
-      ["English", "እንግሊዝኛ", "Aa", "#F5A623"],
-      ["History", "ታሪክ", "🏛", "#B45309"],
-      ["Geography", "ጂኦግራፊ", "🌍", "#0E7490"]
-    ],
-    natural: [
-      ["Mathematics", "ሂሳብ", "∑", "#3B4FD8"],
-      ["Physics", "ፊዚክስ", "⚛", "#7C3AED"],
-      ["Biology", "ባዮሎጂ", "🧬", "#2EAF6E"],
-      ["Chemistry", "ኬሚስትሪ", "⚗", "#E05252"],
-      ["English", "እንግሊዝኛ", "Aa", "#F5A623"]
-    ]
-  };
-  function hintFromDb() {
-    try {
-      var token = localStorage.getItem("study-app-token");
-      if (!token) return null;
-      var db = JSON.parse(localStorage.getItem("reduog-db-v1") || "null");
-      if (!db || !db.sessions || !db.accounts) return null;
-      var sess = db.sessions[token];
-      if (!sess) return null;
-      for (var i = 0; i < db.accounts.length; i++) {
-        var a = db.accounts[i];
-        if (a.email === sess.email) {
-          var hint = {
-            name: (a.profile && a.profile.name) ||
-              (a.kyc && a.kyc.fullName) || "",
-            stream: (a.profile && a.profile.stream) ||
-              (a.kyc && a.kyc.stream) || ""
-          };
-          try {
-            localStorage.setItem("reduog-skeleton-v1", JSON.stringify(hint));
-          } catch (e) {}
-          return hint;
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-  function paint() {
-    try {
-      var hi = document.getElementById("sk-hi");
-      var sub = document.getElementById("sk-sub");
-      var grid = document.getElementById("sk-grid");
-      var streamEl = document.getElementById("sk-stream");
-      if (!hi || !sub || !grid) return;
-      var q = window.location.search || "";
-      var reset = /[?&](mode=resetPassword|oobCode=|reset=)/.test(q);
-      var token = null, admin = null;
-      try {
-        token = localStorage.getItem("study-app-token");
-        admin = localStorage.getItem("reduog-admin-firebase-session");
-      } catch (e) {}
-      if (reset && !token) {
-        hi.textContent = "Remedial UOG 2019";
-        sub.textContent = "Opening your password reset…";
-        return;
-      }
-      if (admin && !token) {
-        hi.textContent = "Welcome back, Admin";
-        sub.textContent = "Opening the admin panel…";
-        return;
-      }
-      var hint = null;
-      try {
-        hint = JSON.parse(localStorage.getItem("reduog-skeleton-v1") || "null");
-      } catch (e) {}
-      if (!hint || (!hint.name && !hint.stream)) hint = hintFromDb();
-      var hour = new Date().getHours();
-      var greet = hour < 12 ? "Good morning"
-        : hour < 18 ? "Good afternoon" : "Good evening";
-      var first = hint && hint.name
-        ? String(hint.name).trim().split(/\s+/)[0] : "";
-      hi.textContent = first ? greet + ", " + first : "Welcome back";
-      var stream = hint && SUBJECTS[hint.stream] ? hint.stream : "";
-      sub.textContent = "Your library — tap a subject when it opens.";
-      if (streamEl) {
-        streamEl.textContent = stream === "social" ? "🌍 Social Science"
-          : stream === "natural" ? "🔬 Natural Science" : "";
-        streamEl.style.display = stream ? "" : "none";
-      }
-      if (!stream) return; /* unknown stream: keep shimmer cards */
-      grid.innerHTML = "";
-      SUBJECTS[stream].forEach(function (s) {
-        var card = document.createElement("div");
-        card.className = "sk-card";
-        var ic = document.createElement("div");
-        ic.className = "sk-ic";
-        ic.style.background = s[3];
-        ic.textContent = s[2];
-        var name = document.createElement("div");
-        name.className = "sk-name";
-        name.textContent = s[0];
-        var am = document.createElement("div");
-        am.className = "sk-am";
-        am.textContent = s[1];
-        card.appendChild(ic);
-        card.appendChild(name);
-        card.appendChild(am);
-        grid.appendChild(card);
-      });
-    } catch (e) {}
-  }
-  window.__reduogPaintSkeleton = paint;
-  paint();
-})();
-</script>
-<script>
-/* Sign-in shell logic. Same accounts, same on-device database
-   (reduog-db-v1), same session token and Firebase session the full
-   app uses — signing in here is signing in, then the full app
-   downloads (cache-first after the first time) and opens already
-   signed in, with cloud sync continuing in the background exactly
-   as before. Local sign-in needs no internet at all. */
-(function () {
-  var FB_KEY = "AIzaSyDznyeIrFs5gqvtOx8uDR0qQBKJjhkUdgo";
-  var DB_KEY = "reduog-db-v1";
-  var ADMIN_EMAIL = "admin@gmail.com";
-  var AUTO_UNLOCK_EMAIL = "kefyalewworeta01@gmail.com";
-  var AUTO_UNLOCK_AT = 4102444800000;
-  var BLOCKED = "Your account has been blocked. Please contact the Remedial UOG 2019 team.";
-  var TTL = 7 * 24 * 3600 * 1000;
-  var $ = function (id) { return document.getElementById(id); };
-  var root = $("sh");
-  if (!root) return;
-  var mode = "signin", stream = "", gender = "", busy = false;
-
-  /* ?auth=signin / ?auth=forgot links land here signed out. */
-  try {
-    var params = new URLSearchParams(window.location.search);
-    var authTab = params.get("auth");
-    if ((authTab === "signin" || authTab === "forgot") &&
-        params.get("mode") !== "resetPassword") {
-      localStorage.removeItem("study-app-token");
-      localStorage.removeItem("study-app-firebase-session");
-      localStorage.setItem("reduog-auth-mode-v1", authTab);
-      mode = authTab;
-      history.replaceState(null, "", window.location.pathname);
-    }
-  } catch (e) {}
-
-  function setMode(next) {
-    mode = next;
-    root.setAttribute("data-mode", next);
-    $("sh-tab-signin").setAttribute("aria-selected", next === "signin" ? "true" : "false");
-    $("sh-tab-signup").setAttribute("aria-selected", next === "signup" ? "true" : "false");
-    $("sh-title").textContent = next === "forgot" ? "Forgot your password?"
-      : next === "signup" ? "Create your Remedial UOG 2019 account"
-      : "Welcome back to Remedial UOG 2019";
-    $("sh-lede").textContent = next === "forgot"
-      ? "No problem — write the Gmail you signed up with below and we will email you a Remedial UOG 2019 link to set a new password. Your new password must be exactly 6 numbers, like 123456."
-      : "Your account keeps your schedule, lessons, practice answers and progress safe — and tracks every step of your studying so nothing is lost.";
-    $("sh-email-label").textContent = next === "signin" ? "Email" : "Gmail account";
-    $("sh-email").placeholder = next === "signin" ? "you@example.com" : "you@gmail.com";
-    $("sh-password").setAttribute("autocomplete",
-      next === "signup" ? "new-password" : "current-password");
-    $("sh-go").textContent = next === "forgot" ? "Send reset email"
-      : next === "signup" ? "Create account" : "Sign in →";
-    showErr(""); showOk("");
-    try { localStorage.setItem("reduog-auth-mode-v1", next); } catch (e) {}
-  }
-  function showErr(msg) {
-    var el = $("sh-err");
-    el.textContent = msg || "";
-    el.style.display = msg ? "block" : "none";
-  }
-  function showOk(msg) {
-    var el = $("sh-ok");
-    el.textContent = msg || "";
-    el.style.display = msg ? "block" : "none";
-  }
-  function setBusy(on, label) {
-    busy = on;
-    var go = $("sh-go");
-    go.disabled = on;
-    if (on) go.textContent = label || "Please wait…";
-    else setMode(mode);
-  }
-
-  /* ---- on-device database (same shapes as the full app) ---- */
-  function loadDb() {
-    try {
-      var db = JSON.parse(localStorage.getItem(DB_KEY) || "null");
-      if (db && db.accounts) return db;
-    } catch (e) {}
-    return { accounts: [], sessions: {}, files: [], nextFileId: 1, announcements: [] };
-  }
-  function saveDb(db) {
-    try {
-      if (!db.accounts || db.accounts.length === 0) {
-        var raw0 = localStorage.getItem(DB_KEY);
-        if (raw0 && raw0.length > 2) {
-          var prev = null;
-          try { prev = JSON.parse(raw0); } catch (e) {}
-          if (!prev || (prev.accounts && prev.accounts.length > 0)) return;
-        }
-      }
-      localStorage.setItem(DB_KEY, JSON.stringify(db));
-    } catch (e) {}
-  }
-  function find(db, email) {
-    email = String(email || "").trim().toLowerCase();
-    for (var i = 0; i < db.accounts.length; i++) {
-      if (db.accounts[i].email === email) return db.accounts[i];
-    }
-    return null;
-  }
-  function hex(buf) {
-    return Array.from(new Uint8Array(buf)).map(function (b) {
-      return b.toString(16).padStart(2, "0");
-    }).join("");
-  }
-  function sha256(text) {
-    if (window.crypto && crypto.subtle) {
-      return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
-        .then(hex);
-    }
-    var h = 0;
-    for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
-    return Promise.resolve("fallback" + h);
-  }
-  function rand(n) {
-    var a = new Uint8Array(n);
-    crypto.getRandomValues(a);
-    return hex(a.buffer);
-  }
-  function validStream(v) { return v === "natural" || v === "social" ? v : ""; }
-  function applyAutoUnlock(a) {
-    if (a && a.email === AUTO_UNLOCK_EMAIL) {
-      a.unlockAll = true;
-      a.unlockAllAt = Math.max(a.unlockAllAt || 0, AUTO_UNLOCK_AT);
-    }
-  }
-  function newAccount(email, provider) {
-    return { email: email, provider: provider, role: "student", blocked: false,
-      unlockAll: email === AUTO_UNLOCK_EMAIL,
-      unlockAllAt: email === AUTO_UNLOCK_EMAIL ? AUTO_UNLOCK_AT : 0,
-      createdAt: new Date().toISOString(), salt: "", hash: "", kyc: null,
-      profile: null, attempts: [], sessions: [], units: [], activity: [],
-      syncUpdatedAt: 0, profileUpdatedAt: 0, passwordUpdatedAt: 0,
-      lastSeenAt: 0, onlineUntil: 0, announcementSeen: {} };
-  }
-  function ensureProfile(a) {
-    var cs = validStream(a.kyc && a.kyc.stream);
-    if (!a.profile) {
-      a.profile = { name: (a.kyc && a.kyc.fullName) || a.email.split("@")[0] || "Student",
-        stream: cs || "natural", examYear: "2019", studyTime: "20:00",
-        morningReminder: true, sessionReminder: true, streakReminder: true,
-        language: "en", theme: "light", scheduleSubjects: [], scheduleDays: [],
-        scheduleEndTime: "", sessionMins: 120, scheduleTheme: "green",
-        schedulePinnedUnit: "", textSize: "normal", dailyGoal: 20 };
-    } else if (cs) a.profile.stream = cs;
-    else if (!validStream(a.profile.stream)) a.profile.stream = "natural";
-  }
-  function logActivity(a, type, detail) {
-    if (!Array.isArray(a.activity)) a.activity = [];
-    a.activity.unshift({ type: type, detail: detail || "", subject: "",
-      correct: null, durationSecs: null, createdAt: new Date().toISOString() });
-    a.activity = a.activity.slice(0, 300);
-    a.syncUpdatedAt = Date.now();
-  }
-  function setPassword(a, password) {
-    a.salt = rand(16);
-    return sha256(a.salt + ":" + password).then(function (hash) {
-      a.hash = hash;
-      a.provider = "local";
-      a.passwordUpdatedAt = Date.now();
-    });
-  }
-  function saveRegistration(a, args) {
-    var digits = String(args.phone || "").replace(/[\s()-]/g, "");
-    if (!/^\+?\d{9,15}$/.test(digits)) {
-      throw new Error("Enter a valid phone number, e.g. 0911 234 567.");
-    }
-    var old = a.kyc;
-    var st = validStream(old && old.stream) || validStream(args.stream);
-    if (!st) throw new Error("Choose your stream — Natural Science or Social Science.");
-    a.kyc = { fullName: [args.firstName, args.secondName, args.lastName].join(" ").trim(),
-      phone: args.phone, school: (old && old.school) || "", stream: st,
-      gender: (old && old.gender) || args.gender,
-      examYear: (old && old.examYear) || "2019",
-      region: (old && old.region) || "", verified: true };
-    ensureProfile(a);
-    if (a.profile) { a.profile.name = a.kyc.fullName; a.profile.stream = a.kyc.stream; }
-    a.profileUpdatedAt = Date.now();
-    a.syncUpdatedAt = Date.now();
-  }
-  function enterApp(db, a) {
-    applyAutoUnlock(a);
-    var token = rand(32);
-    if (!db.sessions) db.sessions = {};
-    db.sessions[token] = { email: a.email, exp: Date.now() + TTL };
-    saveDb(db);
-    try { localStorage.setItem("study-app-token", token); } catch (e) {}
-    /* Skeleton home paints this account's name/stream/subjects at
-       once while the app parts load quietly behind it. */
-    try {
-      localStorage.setItem("reduog-skeleton-v1", JSON.stringify({
-        name: (a.profile && a.profile.name) ||
-          (a.kyc && a.kyc.fullName) || "",
-        stream: (a.profile && a.profile.stream) ||
-          (a.kyc && a.kyc.stream) || ""
-      }));
-    } catch (e) {}
-    if (window.__reduogLoadApp) window.__reduogLoadApp();
-  }
-
-  /* ---- Firebase Auth (same project, same stored session) ---- */
-  function fbCall(endpoint, email, password) {
-    var ctrl = ("AbortController" in window) ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 60000) : null;
-    var init = { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: email, password: password, returnSecureToken: true }) };
-    if (ctrl) init.signal = ctrl.signal;
-    return fetch("https://identitytoolkit.googleapis.com/v1/accounts:" +
-        endpoint + "?key=" + encodeURIComponent(FB_KEY), init)
-      .then(function (res) {
-        if (timer) clearTimeout(timer);
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok || !data.idToken) {
-            var msg = (data.error && data.error.message) || "FIREBASE_AUTH_FAILED";
-            var err = new Error(msg);
-            err.fbCode = msg;
-            throw err;
-          }
-          return { uid: data.localId,
-            email: String(data.email || email).toLowerCase(),
-            idToken: data.idToken, refreshToken: data.refreshToken,
-            expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000 };
-        });
-      }, function (err) {
-        if (timer) clearTimeout(timer);
-        var e = new Error("Could not reach the sign-in service.");
-        e.network = true;
-        throw e;
-      });
-  }
-  function storeFbSession(sess) {
-    try {
-      localStorage.setItem("study-app-firebase-session", JSON.stringify(sess));
-    } catch (e) {}
-  }
-  function hasFbSession(email) {
-    try {
-      var sess = JSON.parse(localStorage.getItem("study-app-firebase-session") || "null");
-      return !!(sess && sess.uid && sess.email === email);
-    } catch (e) { return false; }
-  }
-  /* After a local (offline-capable) sign-in, make sure the cloud
-     account exists too — in the background, never blocking entry.
-     When it lands, the full app's sync picks the session up. */
-  function ensureCloudInBackground(email, password) {
-    if (hasFbSession(email)) return;
-    fbCall("signInWithPassword", email, password)
-      .catch(function () { return fbCall("signUp", email, password); })
-      .then(function (sess) {
-        storeFbSession(sess);
-        try { window.dispatchEvent(new Event("online")); } catch (e) {}
-      })
-      .catch(function () {});
-  }
-
-  function signIn(email, password) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error("Enter your email, e.g. you@gmail.com.");
-    }
-    if (!password) throw new Error("Enter your password — your 6 numbers.");
-    var db = loadDb();
-    var a = find(db, email);
-    var localCheck = (a && a.hash)
-      ? sha256(a.salt + ":" + password).then(function (h) { return h === a.hash; })
-      : Promise.resolve(false);
-    return localCheck.then(function (localOk) {
-      if (localOk) {
-        if (a.blocked) throw new Error(BLOCKED);
-        ensureProfile(a);
-        logActivity(a, "signed_in", email);
-        enterApp(db, a);
-        ensureCloudInBackground(email, password);
-        return;
-      }
-      /* New phone/browser, or password changed elsewhere: verify
-         with Firebase, restore the local copy, enter. */
-      return fbCall("signInWithPassword", email, password).then(function (sess) {
-        storeFbSession(sess);
-        var db2 = loadDb();
-        var acct = find(db2, email);
-        if (acct && acct.blocked) throw new Error(BLOCKED);
-        if (!acct) { acct = newAccount(email, "firebase"); db2.accounts.push(acct); }
-        return setPassword(acct, password).then(function () {
-          ensureProfile(acct);
-          logActivity(acct, "signed_in", email);
-          enterApp(db2, acct);
-        });
-      }, function (err) {
-        if (err && err.network) {
-          throw new Error(a
-            ? "Wrong password, or your connection dropped before we could check it. Check the 6 numbers and try again."
-            : "We could not reach the sign-in service. Check your connection and try again — your account and progress are safe.");
-        }
-        if (!a || !a.hash) {
-          throw new Error("No account with this email. Create an account first.");
-        }
-        throw new Error("Wrong password. Try again.");
-      });
-    });
-  }
-
-  function signUp(args) {
-    var email = args.email;
-    if (!/^[^\s@]+@(gmail|googlemail)\.com$/.test(email)) {
-      throw new Error("Enter your Gmail account, e.g. you@gmail.com.");
-    }
-    if (email === ADMIN_EMAIL) throw new Error("This email is reserved. Sign in instead.");
-    if (!args.firstName || !args.secondName || !args.lastName) {
-      throw new Error("Write your first, second and last name.");
-    }
-    if (args.phone.replace(/\D/g, "").length < 9) {
-      throw new Error("Enter a valid phone number, e.g. 0911 234 567.");
-    }
-    if (!args.stream) throw new Error("Choose your stream — Natural Science or Social Science.");
-    if (!args.gender) throw new Error("Choose Male or Female.");
-    if (!/^\d{6}$/.test(args.password)) {
-      throw new Error("Password must be exactly 6 numbers.");
-    }
-    if (args.confirm !== args.password) {
-      throw new Error("Passwords do not match. Write the same 6 numbers again.");
-    }
-    var db = loadDb();
-    if (find(db, email)) {
-      throw new Error("An account with this email already exists. Sign in instead.");
-    }
-    function createLocal() {
-      var db2 = loadDb();
-      var a = find(db2, email);
-      if (!a) { a = newAccount(email, "local"); db2.accounts.push(a); }
-      return setPassword(a, args.password).then(function () {
-        saveRegistration(a, args);
-        logActivity(a, "signed_up", email);
-        enterApp(db2, a);
-      });
-    }
-    /* Cloud account first when reachable (catches an email already
-       registered on another phone); offline, the account is created
-       on this phone and syncs when internet returns. */
-    return fbCall("signUp", email, args.password).then(function (sess) {
-      storeFbSession(sess);
-      return createLocal();
-    }, function (err) {
-      if (err && err.network) {
-        return createLocal().then(function () {
-          ensureCloudInBackground(email, args.password);
-        });
-      }
-      var code = (err && (err.fbCode || err.message)) || "";
-      if (code.indexOf("EMAIL_EXISTS") !== -1) {
-        throw new Error("An account with this email already exists. Sign in instead.");
-      }
-      if (code.indexOf("WEAK_PASSWORD") !== -1) {
-        throw new Error("Password must be exactly 6 numbers.");
-      }
-      return createLocal();
-    });
-  }
-
-  function forgot(email) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error("Enter the Gmail you signed up with, e.g. you@gmail.com.");
-    }
-    return fetch("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" +
-        encodeURIComponent(FB_KEY), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ requestType: "PASSWORD_RESET", email: email })
-      }).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) {
-            var code = (data.error && data.error.message) || "";
-            if (code.indexOf("EMAIL_NOT_FOUND") !== -1) {
-              throw new Error("No account with this email. Check the spelling, or create an account first.");
-            }
-            if (code.indexOf("INVALID_EMAIL") !== -1) {
-              throw new Error("Enter a valid Gmail address, e.g. you@gmail.com.");
-            }
-            if (code.indexOf("TOO_MANY_ATTEMPTS") !== -1) {
-              throw new Error("Too many attempts. Wait a few minutes and try again.");
-            }
-            throw new Error("Could not send the reset email. Check your connection and try again.");
-          }
-          showOk("✅ Reset email sent to " + email + ". Open your Gmail (check Spam / Promotions too) and tap the link — it opens Remedial UOG 2019, where you set your new 6-number password, then we take you straight to Sign in. Use the newest email; older links stop working.");
-        });
-      }, function () {
-        throw new Error("Could not reach the reset service. Check your connection and try again.");
-      });
-  }
-
-  /* Admin sign-in stays in the full app: as soon as the admin email
-     is written, open it (cache-first) instead of the shell. */
-  function maybeAdmin() {
-    if (mode !== "signin") return false;
-    var email = $("sh-email").value.trim().toLowerCase();
-    if (email === ADMIN_EMAIL && window.__reduogLoadApp) {
-      window.__reduogLoadApp();
-      return true;
-    }
-    return false;
-  }
-
-  $("sh-form").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    if (busy) return;
-    if (maybeAdmin()) return;
-    showErr(""); showOk("");
-    var email = $("sh-email").value.trim().toLowerCase();
-    var password = $("sh-password").value;
-    setBusy(true, mode === "forgot" ? "Sending…" : "Please wait…");
-    var work;
-    try {
-      if (mode === "forgot") work = forgot(email);
-      else if (mode === "signup") {
-        work = signUp({ email: email, password: password,
-          confirm: $("sh-confirm").value,
-          firstName: $("sh-first").value.trim(),
-          secondName: $("sh-second").value.trim(),
-          lastName: $("sh-last").value.trim(),
-          phone: $("sh-phone").value.trim(),
-          stream: stream, gender: gender });
-      } else work = signIn(email, password);
-    } catch (err) {
-      setBusy(false);
-      showErr(err.message || "Something went wrong. Try again.");
-      return;
-    }
-    Promise.resolve(work).then(function () {
-      /* Sign-in/sign-up success hands over to the opening view;
-         forgot stays here with its confirmation. */
-      if (mode === "forgot") setBusy(false);
-    }, function (err) {
-      setBusy(false);
-      showErr((err && err.message) || "Something went wrong. Try again.");
-    });
-  });
-  $("sh-tab-signin").addEventListener("click", function () { setMode("signin"); });
-  $("sh-tab-signup").addEventListener("click", function () { setMode("signup"); });
-  $("sh-forgot").addEventListener("click", function () { setMode("forgot"); });
-  $("sh-forgot2").addEventListener("click", function () { setMode("forgot"); });
-  $("sh-back").addEventListener("click", function () { setMode("signin"); });
-  $("sh-email").addEventListener("change", maybeAdmin);
-  $("sh-show").addEventListener("click", function () {
-    var pw = $("sh-password");
-    var show = pw.type === "password";
-    pw.type = show ? "text" : "password";
-    $("sh-show").textContent = show ? "Hide" : "Show";
-    $("sh-show").setAttribute("aria-label", show ? "Hide password" : "Show password");
-  });
-  function choice(ids, value, set) {
-    ids.forEach(function (id) {
-      $(id).addEventListener("click", function () {
-        set(value[id]);
-        ids.forEach(function (other) {
-          $(other).setAttribute("aria-pressed", other === id ? "true" : "false");
-        });
-      });
-    });
-  }
-  choice(["sh-stream-natural", "sh-stream-social"],
-    { "sh-stream-natural": "natural", "sh-stream-social": "social" },
-    function (v) { stream = v; });
-  choice(["sh-gender-male", "sh-gender-female"],
-    { "sh-gender-male": "male", "sh-gender-female": "female" },
-    function (v) { gender = v; });
-
-  setMode(mode);
-  window.__reduogShellReadyAt = Date.now();
-
-  /* Fast connection: warm the cache in the background while the
-     student types. 2G/3G/save-data: download nothing extra. */
-  setTimeout(function () {
-    if (window.__reduogPrefetchApp) window.__reduogPrefetchApp();
-  }, 3000);
+  load("core").then(function () {
+    var splash = document.getElementById("reduog-splash");
+    if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+    window.__reduogRender();
+    // Data parts + PDF viewer in the background, after first paint.
+    var begin = function () {
+      showPillLater();
+      loadData(0);
+      var idle = window.requestIdleCallback || function (fn) { return setTimeout(fn, 1500); };
+      idle(function () { load("pdf").catch(function () {}); }, { timeout: 4000 });
+    };
+    // Lessons/exams/PDF parts start on idle (max 1.5s wait) so their
+    // download + parse never competes with sign-in or first paint.
+    var idleBegin = window.requestIdleCallback || function (fn) { return setTimeout(fn, 600); };
+    idleBegin(begin, { timeout: 1500 });
+  }).catch(showLoadError);
 })();
 </script>
 </body>
